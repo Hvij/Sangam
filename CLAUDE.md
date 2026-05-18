@@ -1,0 +1,285 @@
+# Sangam — ClickHouse Control Plane
+
+> **Sangam** (संगम) — Sanskrit/Hindi for the confluence where rivers meet. This tool is where Kafka streams, S3 buckets, materialized views, workflows, and observability come together to give a team one place to operate ClickHouse.
+
+This file is the entry point for both **Claude Design** (UI mockups, design artifacts) and **Claude Code** (backend Go and frontend React code generation). Read this in full before generating anything. For deeper specs, jump to the docs linked at the bottom.
+
+---
+
+## 1. What Sangam is
+
+A self-hosted, open-source control plane for **standalone ClickHouse**, written in Go (backend) and React+TypeScript (frontend), shipped as Docker Compose.
+
+Sangam exists because Hevo, Fivetran, Estuary, and Airbyte are not ClickHouse-native, and HouseWatch/ClickStack solve adjacent but different problems (observability, not pipeline+workflow control). The closest existing tool is "nothing." That's the gap.
+
+**What Sangam does:**
+- **Manages materialized views** — registry, dependency graph, lag detection, safe backfill.
+- **Runs SQL workflows** — DAGs of SQL steps with retries, cron scheduling, parallel branches, conditional steps, failure callbacks.
+- **Ingests from Kafka and S3** — declarative pipelines that generate native ClickHouse Kafka engine + MV + MergeTree setups, with schema-drift detection and automatic ALTER suggestions.
+- **Introspects ClickHouse** — tables, columns, parts, queries, memory, merges, mutations.
+- **Suggests optimizations** — Nullable-with-zero-nulls, LowCardinality candidates, missing codecs, too-many-parts warnings, suboptimal ORDER BY.
+- **Provides team access** — users, roles, audit log.
+
+**What Sangam is NOT:**
+- Not a cluster manager (v1 targets standalone ClickHouse — cluster comes in Phase 4).
+- Not a replacement for Flink CDC — Sangam reads from Kafka topics that Flink (or any producer) populates, not from upstream OLTP databases.
+- Not an observability stack — it surfaces ClickHouse system tables, but doesn't ingest logs/metrics/traces from other services. That's ClickStack/HyperDX territory.
+- Not a SQL IDE — querying support is for the operator's introspection needs (slow queries, EXPLAIN, query history), not analyst-grade authoring.
+
+---
+
+## 2. Who Sangam is for
+
+The primary user is a **data engineer running a small ClickHouse footprint (1 standalone instance, <100 tables)** who today juggles cron jobs, Cronicle, custom Python scripts, and SSH sessions to manage their ClickHouse infrastructure. Secondary users on the same team are analysts and ops with read-mostly needs.
+
+Two access tiers:
+- **Admin** — full control, schema changes, can approve dangerous ALTERs.
+- **Engineer** — create/run pipelines and workflows, propose schema changes (queued for admin approval).
+- **Viewer** — read-only dashboards, run history, lineage.
+
+(Viewer role is optional in Phase 1 — can be deferred to Phase 2.)
+
+---
+
+## 3. Stack (locked, do not deviate)
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Backend language | **Go 1.22+** | Single static binary, multi-arch Docker, great concurrency for ingest workers. |
+| HTTP router | **chi v5** (`github.com/go-chi/chi/v5`) | Stdlib-compatible, lightweight, no framework lock-in. |
+| WebSocket | **nhooyr.io/websocket** | Modern, context-aware. |
+| ClickHouse driver | **`github.com/ClickHouse/clickhouse-go/v2`** | Official, pooling, async insert, batch streaming. Use native protocol (port 9000) by default. |
+| Kafka client | **`github.com/segmentio/kafka-go`** | Pure Go, no CGo, idiomatic. |
+| AWS / S3 | **`github.com/aws/aws-sdk-go-v2`** | Use `feature/s3/manager` for downloads. |
+| State DB | **Postgres 16** | Required for team mode (users, transactional jobs, audit). |
+| Job queue | **River** (`github.com/riverqueue/river`) | Postgres-backed, transactional enqueue. Comes with a built-in admin UI. |
+| Migrations | **`golang-migrate/migrate/v4`** | `//go:embed migrations/*.sql`. |
+| Query layer | **sqlc** | Type-safe SQL. No ORM. |
+| Config | **Viper** | YAML + env + flags. |
+| Logging | **`log/slog`** (stdlib) | Zero dep, structured. |
+| Validation | **`go-playground/validator/v10`** | Standard. |
+| OpenAPI | **`oapi-codegen`** | Spec-first, generates both server stubs and TS client. |
+| Frontend | **React 18 + TypeScript 5 + Vite** | |
+| Styling | **Tailwind CSS 4 + shadcn/ui** | |
+| State (FE) | **TanStack Query** (server state) + **Zustand** (client state) | |
+| Graph viz | **React Flow** | For DAGs, MV lineage, ingestion topology. |
+| Frontend distribution | **Separate container** (not embedded in Go binary) | Cleaner dev, two containers in compose. |
+| Container orchestration | **Docker Compose** | Clone-and-go. |
+| Testing (backend) | **`testcontainers-go`** | Real ClickHouse + Postgres per suite. |
+| Testing (frontend) | **Vitest + Playwright** | |
+| Linting | **golangci-lint** (Go), **ESLint + Prettier** (TS) | |
+
+**Forbidden:**
+- No CGo dependencies (breaks multi-arch Docker; `confluent-kafka-go`, `mattn/go-sqlite3` are out).
+- No Python in the runtime stack.
+- No ORM (GORM, Ent) — sqlc only.
+- No `database/sql` for ClickHouse queries — use clickhouse-go's native `Conn.Query`.
+- No `localStorage`/`sessionStorage` for anything more than UI preferences. Server is source of truth.
+
+---
+
+## 4. Repository layout
+
+```
+sangam/
+├── CLAUDE.md                       # this file
+├── README.md                       # public-facing intro (write after Phase 1 done)
+├── LICENSE                         # Apache-2.0
+├── docker-compose.yml              # spins backend + frontend + postgres + (optional) clickhouse
+├── Makefile                        # dev/build/test targets
+│
+├── docs/
+│   ├── architecture.md             # deep technical spec
+│   ├── phase-1.md                  # concrete Phase 1 requirements + AC
+│   ├── ui-spec.md                  # screens, components, design tokens for Claude Design
+│   ├── roadmap.md                  # all phases
+│   └── decisions/                  # ADRs go here as the project evolves
+│       └── 0001-stack-selection.md
+│
+├── backend/
+│   ├── go.mod
+│   ├── cmd/
+│   │   ├── server/                 # main HTTP + WS server
+│   │   └── migrate/                # state DB migrations CLI
+│   ├── internal/
+│   │   ├── api/                    # chi handlers, oapi-generated stubs
+│   │   ├── auth/                   # session/JWT, RBAC
+│   │   ├── ch/                     # ClickHouse adapter (connection, introspection, exec)
+│   │   ├── kafka/                  # Kafka ingestion logic, schema drift, DLQ
+│   │   ├── s3/                     # S3 ingestion, path-pattern detection
+│   │   ├── mv/                     # materialized view manager
+│   │   ├── workflow/               # DAG engine
+│   │   ├── optimizer/              # deterministic optimization checks
+│   │   ├── store/                  # sqlc-generated Postgres queries
+│   │   ├── jobs/                   # River workers
+│   │   ├── ws/                     # WebSocket hubs for live logs
+│   │   ├── config/                 # Viper config
+│   │   └── version/                # build info
+│   ├── migrations/                 # Postgres state DB migrations
+│   ├── api/openapi.yaml            # OpenAPI spec (source of truth)
+│   ├── sqlc.yaml
+│   ├── Dockerfile
+│   └── .air.toml                   # hot reload config
+│
+├── web/
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── tsconfig.json
+│   ├── tailwind.config.ts
+│   ├── src/
+│   │   ├── api/                    # generated TS client from openapi.yaml
+│   │   ├── components/             # shared UI primitives
+│   │   ├── features/               # one folder per top-nav section
+│   │   │   ├── pipelines/
+│   │   │   ├── workflows/
+│   │   │   ├── mvs/
+│   │   │   ├── tables/
+│   │   │   ├── queries/
+│   │   │   └── settings/
+│   │   ├── layouts/
+│   │   ├── pages/
+│   │   ├── hooks/
+│   │   ├── lib/
+│   │   └── main.tsx
+│   ├── public/
+│   ├── Dockerfile
+│   └── nginx.conf                  # serves SPA, proxies /api to backend
+│
+└── deploy/
+    ├── docker-compose.yml          # production-grade compose
+    └── env.example                 # all env vars documented
+```
+
+---
+
+## 5. Project conventions
+
+These conventions are non-negotiable. Both Claude Design and Claude Code must follow them.
+
+### 5.1 Naming
+- **Go packages**: `snake_case` directory names, single-word where possible. Package identifier matches directory.
+- **Go files**: `snake_case.go`. Test files: `_test.go` suffix.
+- **Go exported names**: `PascalCase`. Unexported: `camelCase`.
+- **TypeScript files**: `PascalCase.tsx` for components, `camelCase.ts` for utilities and hooks.
+- **TypeScript variables/functions**: `camelCase`. Types/interfaces: `PascalCase`. Constants: `SCREAMING_SNAKE_CASE`.
+- **Database tables/columns**: `snake_case`. Table names plural (`users`, `workflows`, `workflow_runs`).
+- **ClickHouse references**: always `database.table` lowercase. Never bare table names in generated SQL.
+- **REST routes**: `/api/v1/<resource>` plural, kebab-case for multi-word (`/api/v1/workflow-runs`).
+- **WebSocket channels**: `/ws/<channel>/<resource_id>` (e.g. `/ws/run-logs/abc123`).
+- **Env vars**: `SANGAM_<SCREAMING_SNAKE_CASE>` prefix.
+
+### 5.2 Code style
+- **Go**: enforced by `gofmt`, `goimports`, `golangci-lint` with the project's `.golangci.yaml`. Prefer composition over inheritance. Errors wrapped with `fmt.Errorf("doing X: %w", err)`. Use `context.Context` as first arg of every public function that does I/O.
+- **TypeScript**: enforced by ESLint + Prettier with the project's configs. Functional components only — no class components. Use `function` declarations for components, `const` arrow functions for hooks. Co-locate component-specific types in the same file.
+- **SQL** (in Go strings): use the standard library's heredoc style:
+  ```go
+  const queryTablesWithDrift = `
+      SELECT database, table, ...
+      FROM system.tables
+      WHERE ...
+  `
+  ```
+  ClickHouse-specific: use `?` placeholders for native protocol params. Never string-interpolate user input.
+
+### 5.3 Comments and notes
+- **`update_notes` fields** are append-only. Format: `[YYYY-MM-DD] short description`. Newer entries on top. This applies to every manifest, ADR, and pipeline config that has an update history.
+- **Code comments** explain *why*, not *what*. Don't comment obvious code. Use `// TODO(harsh):` for known incomplete work tied to a person.
+- **No commented-out code in commits.** Delete it; git remembers.
+
+### 5.4 Secrets
+- **Never commit secrets, .env files, or hostnames of production systems** to the repo. `.env.example` is committed; `.env` is gitignored.
+- Connection strings are read from env via Viper. Backend never logs full DSNs — redact passwords on startup banner.
+- ClickHouse credentials in Sangam's state DB are stored encrypted (AES-256 with a key from env). The encrypted blob never leaves the backend; the frontend only ever sees redacted form (`****@host:9000`).
+
+### 5.5 Time
+- All timestamps in Go are `time.Time` in UTC. All timestamps in JSON API are ISO 8601 strings with explicit timezone (`2026-05-18T14:30:00Z`).
+- All cron expressions are interpreted in UTC by default. Per-workflow timezone override is allowed (stored as IANA name, e.g. `Asia/Kolkata`).
+- Postgres column type is always `timestamptz`. Never `timestamp without time zone`.
+
+### 5.6 Identifiers
+- Internal IDs are `ULID` (lexicographically sortable). Generated server-side. Stored as `bytea` (16 bytes) in Postgres for compactness, rendered as text in API.
+- ClickHouse query IDs issued by Sangam are prefixed: `sangam:<resource_type>:<resource_id>:<run_id>` — this lets `system.query_log` attribute every query to a logical Sangam job.
+- ULIDs are exposed in URLs as bare strings: `/pipelines/01HMXY3K8R...`.
+
+### 5.7 Errors and HTTP responses
+- Every error response follows RFC 7807 (Problem Details for HTTP APIs):
+  ```json
+  {
+    "type": "https://sangam.dev/errors/clickhouse-unreachable",
+    "title": "ClickHouse cluster unreachable",
+    "status": 503,
+    "detail": "Connection refused at ch-1.internal:9000",
+    "instance": "/api/v1/clusters/default/health",
+    "request_id": "01HMXY..."
+  }
+  ```
+- Every request gets a `request_id` header (ULID); the frontend logs it for support cross-referencing.
+- 2xx returns are bare JSON objects, never wrapped in `{"data": ...}`. Lists return `{"items": [], "next_cursor": "..."}` for paginated endpoints.
+
+### 5.8 Database conventions
+- Every table has `id ULID PK`, `created_at timestamptz NOT NULL DEFAULT now()`, `updated_at timestamptz NOT NULL DEFAULT now()`. A `BEFORE UPDATE` trigger refreshes `updated_at`.
+- Soft delete via `deleted_at timestamptz` only where business logic requires (e.g. workflow definitions). Run history and audit logs are never soft-deleted.
+- Audit log is its own table (`audit_log`) — append-only, never updated.
+
+### 5.9 Documentation
+- Every public Go function has a doc comment starting with the function name.
+- Every API endpoint is documented in `openapi.yaml` with at minimum a summary, request schema, response schema, and example.
+- Every new feature adds a section to `docs/phase-N.md` and, if architecturally significant, an ADR in `docs/decisions/`.
+
+---
+
+## 6. How Claude Code should work in this repo
+
+Pre-flight checks before any code generation:
+1. **Read this file end to end.** Then read `docs/architecture.md` for stack rationale and `docs/phase-1.md` for the current scope.
+2. **Check the module you're working in.** If you're modifying `internal/ch/`, read `internal/ch/CLAUDE.md` (if present) before generating. Module-local CLAUDE.md files override root conventions where they conflict.
+3. **Match existing patterns.** Before generating a new HTTP handler, read three existing handlers in `internal/api/`. Mirror their structure (request parsing → service call → response shaping).
+4. **Generate from the OpenAPI spec.** New endpoint = add to `openapi.yaml` first, regenerate stubs with `oapi-codegen`, then fill in the handler. Never write handlers by hand without the spec entry.
+5. **Generate state DB queries via sqlc.** New query = add SQL to `backend/internal/store/queries/*.sql`, run `sqlc generate`, use the typed function. Never write raw `db.Query` calls.
+6. **For ClickHouse queries**, use the `internal/ch` package's `Client` interface. Never `database/sql.Open("clickhouse", ...)` directly outside this package.
+7. **No new dependencies without an ADR.** If adding a new Go module or npm package, write an ADR in `docs/decisions/` first, then update `go.mod`/`package.json`.
+8. **Write tests with the implementation.** Use testcontainers-go for any test that needs real ClickHouse or Postgres. Test files live next to source files.
+
+When in doubt, **prefer fewer abstractions**. We're building a focused tool, not a framework. A 200-line handler that calls the database directly is fine if it's clear.
+
+### Hot reload (development)
+- Backend: `cd backend && air` — watches Go files, restarts on save.
+- Frontend: `cd web && pnpm dev` — Vite dev server with HMR on `:5173`, proxies `/api` to `:8080`.
+- Postgres + ClickHouse run as docker-compose services with persistent volumes.
+
+### Build (production)
+- `make build` builds both Docker images.
+- `make compose-up` starts the stack on localhost.
+- Multi-arch builds (`linux/amd64`, `linux/arm64`) are CI-only via `docker buildx`.
+
+---
+
+## 7. How Claude Design should work in this repo
+
+When generating UI mockups, design artifacts, or component drafts in claude.ai artifacts:
+
+1. **Read `docs/ui-spec.md` first.** It contains the screen list, component inventory, design tokens, navigation structure, and visual identity.
+2. **Match the visual identity.** Sangam uses a calm, professional palette (deep teal + warm neutral) with subtle Indian textile-inspired accent borders. Not loud, not gimmicky — the Indian touch is in the name and one or two decorative motifs, not in the whole UI.
+3. **Use shadcn/ui components.** Buttons, dialogs, tables, forms, command palettes — all from shadcn. Don't reinvent.
+4. **Mobile is not a target.** Sangam is a desktop tool used by data engineers at full-screen monitors. Design for 1440×900 minimum. Tablet/mobile support is explicitly not in scope.
+5. **Reference comparable tools when stuck.** Kestra for YAML+DAG layouts. Dagster for asset detail pages. Hevo for Schema Mapper. Airbyte for connector config forms. We're remixing the best ideas, not inventing UI primitives.
+6. **Show empty states.** Every list, dashboard, and detail view has a meaningful empty state. "Create your first pipeline" beats a blank canvas.
+7. **Show error states.** Every operation that can fail has a designed error display, not just a toast.
+
+---
+
+## 8. Pointers to deeper docs
+
+| File | Read when |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | Designing data models, stack decisions, module boundaries. |
+| [`docs/phase-1.md`](docs/phase-1.md) | Building Phase 1 features. Has acceptance criteria. |
+| [`docs/ui-spec.md`](docs/ui-spec.md) | Generating UI mockups or component drafts. |
+| [`docs/roadmap.md`](docs/roadmap.md) | Understanding what comes after Phase 1. |
+| [`docs/decisions/`](docs/decisions/) | Architectural decisions and their rationale. |
+
+---
+
+## 9. Update log
+
+`[2026-05-18]` Initial CLAUDE.md. Stack locked: Go + Postgres + React + Vite. Phase 1 scope = standalone ClickHouse, MV manager + workflow engine + ingestion (Kafka/S3) + optimizer + auth. Name finalised: Sangam.
