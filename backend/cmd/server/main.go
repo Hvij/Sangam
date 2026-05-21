@@ -1,0 +1,119 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sangam/sangam/backend/internal/api"
+	"github.com/sangam/sangam/backend/internal/bootstrap"
+	"github.com/sangam/sangam/backend/internal/ch"
+	"github.com/sangam/sangam/backend/internal/config"
+	"github.com/sangam/sangam/backend/internal/jobs"
+	migratepkg "github.com/sangam/sangam/backend/internal/migrate"
+	"github.com/sangam/sangam/backend/internal/mv"
+	"github.com/sangam/sangam/backend/internal/optimizer"
+	"github.com/sangam/sangam/backend/internal/store"
+	"github.com/sangam/sangam/backend/internal/workflow"
+	"github.com/sangam/sangam/backend/internal/ws"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("config", "err", err)
+		os.Exit(1)
+	}
+
+	if err := migratepkg.Up(cfg.DBURL, cfg.MigrationsPath); err != nil {
+		slog.Error("migrate", "err", err)
+		os.Exit(1)
+	}
+
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, cfg.DBURL)
+	if err != nil {
+		slog.Error("postgres", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	db := store.NewDB(pool)
+	chMgr := ch.NewManager(cfg.EncryptionKey)
+	if err := bootstrap.Run(ctx, cfg, db, chMgr); err != nil {
+		slog.Error("bootstrap", "err", err)
+		os.Exit(1)
+	}
+
+	hub := ws.NewHub()
+
+	// Wire domain runners before starting the job client so they're registered
+	// when River dispatches a job. Each domain package exposes a Runner func that
+	// matches the signature in internal/jobs/runners.go.
+	jobs.MVHealthRunner = mv.RunHealthSweep
+	jobs.MVBackfillRunner = mv.RunBackfill
+	jobs.WorkflowRunner = workflow.RunWorkflowJob
+	jobs.OptimizerScanRunner = optimizer.RunScan
+
+	jobClient, err := jobs.New(ctx, pool, jobs.Deps{DB: db, CHManager: chMgr, Hub: hub})
+	if err != nil {
+		slog.Error("jobs", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = jobClient.Stop(shutdownCtx)
+	}()
+
+	// Periodic MV health sweep.
+	go startPeriodicMVHealth(ctx, jobClient)
+
+	// Periodic workflow scheduler (1-minute tick).
+	go workflow.StartScheduler(ctx, db, jobClient)
+
+	handler := api.NewRouter(db, chMgr, cfg, hub, jobClient)
+	srv := &http.Server{
+		Addr:         cfg.HTTPAddr,
+		Handler:      handler,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 120 * time.Second,
+	}
+
+	go func() {
+		slog.Info("listening", "addr", cfg.HTTPAddr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			slog.Error("server", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}
+
+// startPeriodicMVHealth enqueues an MV health sweep every 60 seconds while the
+// process is running. Skipped silently when ClickHouse is not configured.
+func startPeriodicMVHealth(ctx context.Context, jobClient *jobs.Client) {
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = jobClient.Insert(ctx, jobs.MVHealthArgs{}, nil)
+		}
+	}
+}

@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sangam}
+      POSTGRES_USER: ${POSTGRES_USER:-sangam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sangam} -d ${POSTGRES_DB:-sangam}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      SANGAM_DB_URL: ${SANGAM_DB_URL:-postgres://sangam:changeme@postgres:5432/sangam?sslmode=disable}
+      SANGAM_ENCRYPTION_KEY: ${SANGAM_ENCRYPTION_KEY:-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      SANGAM_BOOTSTRAP_ADMIN_EMAIL: ${SANGAM_BOOTSTRAP_ADMIN_EMAIL:-admin@example.com}
+      SANGAM_BOOTSTRAP_ADMIN_PASSWORD: ${SANGAM_BOOTSTRAP_ADMIN_PASSWORD:-changeme}
+      SANGAM_SESSION_SECRET: ${SANGAM_SESSION_SECRET:-dev-session-secret-change-in-prod}
+      SANGAM_HTTP_ADDR: ${SANGAM_HTTP_ADDR:-:8080}
+      SANGAM_LOG_LEVEL: ${SANGAM_LOG_LEVEL:-info}
+      SANGAM_CORS_ORIGINS: ${SANGAM_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      SANGAM_CLICKHOUSE_HOST: ${SANGAM_CLICKHOUSE_HOST:-}
+      SANGAM_CLICKHOUSE_PORT: ${SANGAM_CLICKHOUSE_PORT:-9000}
+      SANGAM_CLICKHOUSE_DATABASE: ${SANGAM_CLICKHOUSE_DATABASE:-default}
+      SANGAM_CLICKHOUSE_USERNAME: ${SANGAM_CLICKHOUSE_USERNAME:-default}
+      SANGAM_CLICKHOUSE_PASSWORD: ${SANGAM_CLICKHOUSE_PASSWORD:-}
+      SANGAM_CLICKHOUSE_SECURE: ${SANGAM_CLICKHOUSE_SECURE:-false}
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"

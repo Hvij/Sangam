@@ -1,0 +1,65 @@
+openapi: 3.1.0
+info:
+  title: Sangam API
+  version: 1.0.0
+paths:
+  /api/v1/auth/login-defaults:
+    get:
+      summary: Default login credentials from env (when SANGAM_EXPOSE_LOGIN_DEFAULTS=true)
+      responses:
+        '200':
+          description: OK
+  /api/v1/auth/login:
+    post:
+      summary: Login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200':
+          description: OK
+  /api/v1/auth/me:
+    get:
+      summary: Current user
+      responses:
+        '200':
+          description: OK
+  /api/v1/users:
+    get:
+      summary: List users (admin)
+      responses:
+        '200':
+          description: OK
+    post:
+      summary: Create user (admin)
+      responses:
+        '201':
+          description: Created
+  /api/v1/users/{id}:
+    patch:
+      summary: Update user (admin)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+  /api/v1/tables:
+    get:
+      summary: List tables
+      parameters:
+        - name: include_system
+          in: query
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: OK

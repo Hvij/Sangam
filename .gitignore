@@ -1,0 +1,23 @@
+.env
+.env.local
+secrets/
+data/
+*.log
+
+# Go
+backend/bin/
+backend/tmp/
+# vendor/ is committed for reproducible offline Docker builds
+*.test
+coverage.out
+
+# Node
+web/node_modules/
+web/dist/
+.pnpm-store/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
