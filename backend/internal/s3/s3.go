@@ -20,6 +20,10 @@ import (
 	"github.com/sangam/sangam/backend/internal/ch"
 )
 
+// CredentialProfileBucket is stored for Administration credential profiles (keys only).
+// Pipeline wizards supply the real bucket/path at run time.
+const CredentialProfileBucket = "__credentials__"
+
 // DescribeInput is the wizard's "show me what's in this path" request.
 type DescribeInput struct {
 	Path            string `json:"path"`              // required, e.g. https://bucket.s3.amazonaws.com/dir/*.parquet

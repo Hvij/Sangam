@@ -25,8 +25,9 @@ import { OptimizerPage } from '@/features/optimizer/OptimizerPage';
 import { SlowQueriesPage } from '@/features/queries/SlowQueriesPage';
 import { ExplainPage } from '@/features/queries/ExplainPage';
 import { AuditLogPage } from '@/features/audit/AuditLogPage';
-import { SettingsKafkaBrokersPage } from '@/features/settings/SettingsKafkaBrokersPage';
-import { SettingsS3BucketsPage } from '@/features/settings/SettingsS3BucketsPage';
+import { SettingsSourcesPage } from '@/features/settings/SettingsSourcesPage';
+import { SettingsApiTokensPage } from '@/features/settings/SettingsApiTokensPage';
+import { AdminPage } from '@/features/admin/AdminPage';
 import { CommandPalette } from '@/components/CommandPalette';
 import { AppShell } from '@/layouts/AppShell';
 
@@ -42,8 +43,8 @@ function ProtectedRoutes() {
   });
 
   const { data: cluster, isLoading: clusterLoading } = useQuery({
-    queryKey: ['cluster', 'default'],
-    queryFn: () => api.getCluster(),
+    queryKey: ['cluster', 'active'],
+    queryFn: () => api.getActiveCluster(),
     enabled: !!user && !user.must_change_password,
     retry: false,
   });
@@ -76,12 +77,13 @@ function ProtectedRoutes() {
   }
 
   // ClickHouse-not-configured guard. Admins are pushed to Settings; others see a friendly stub.
-  const isOnSettings = location.pathname.startsWith('/settings');
+  const isOnSetup =
+    location.pathname.startsWith('/settings') || location.pathname.startsWith('/admin');
   if (!clusterLoading && cluster && !cluster.configured) {
-    if (user.role === 'admin' && !isOnSettings) {
-      return <Navigate to="/settings/clickhouse" replace />;
+    if (user.role === 'admin' && !isOnSetup) {
+      return <Navigate to="/admin/credentials" replace />;
     }
-    if (user.role !== 'admin' && !isOnSettings) {
+    if (user.role !== 'admin' && !location.pathname.startsWith('/settings')) {
       return (
         <Routes>
           <Route element={<AppShell user={user} onLogout={handleLogout} />}>
@@ -97,6 +99,13 @@ function ProtectedRoutes() {
       <CommandPalette />
       <Routes>
         <Route element={<AppShell user={user} onLogout={handleLogout} />}>
+          <Route path="/admin" element={<Navigate to="/admin/credentials" replace />} />
+          <Route
+            path="/admin/:tab"
+            element={user.role === 'admin' ? <AdminPage user={user} /> : <Navigate to="/tables" replace />}
+          />
+          <Route path="/admin/clickhouse" element={<Navigate to="/admin/credentials" replace />} />
+          <Route path="/admin/sources" element={<Navigate to="/admin/credentials" replace />} />
           <Route index element={<Navigate to="/tables" replace />} />
           <Route path="/tables" element={<TablesListPage />} />
           <Route path="/tables/:database/:table" element={<TableDetailPage />} />
@@ -134,26 +143,10 @@ function ProtectedRoutes() {
                 )
               }
             />
-            <Route
-              path="kafka-brokers"
-              element={
-                user.role === 'admin' ? (
-                  <SettingsKafkaBrokersPage />
-                ) : (
-                  <Navigate to="/settings/clickhouse" replace />
-                )
-              }
-            />
-            <Route
-              path="s3-buckets"
-              element={
-                user.role === 'admin' ? (
-                  <SettingsS3BucketsPage />
-                ) : (
-                  <Navigate to="/settings/clickhouse" replace />
-                )
-              }
-            />
+            <Route path="sources" element={<SettingsSourcesPage />} />
+            <Route path="api-tokens" element={<SettingsApiTokensPage />} />
+            <Route path="kafka-brokers" element={<Navigate to="/settings/sources" replace />} />
+            <Route path="s3-buckets" element={<Navigate to="/settings/sources" replace />} />
           </Route>
 
           <Route path="*" element={<PlaceholderPage section="404" />} />

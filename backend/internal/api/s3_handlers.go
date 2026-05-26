@@ -62,9 +62,12 @@ func (h *S3BucketsHandlers) Create(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid body", err.Error())
 		return
 	}
-	if req.Name == "" || req.Bucket == "" {
-		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "name and bucket are required", "")
+	if req.Name == "" {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "name is required", "")
 		return
+	}
+	if req.Bucket == "" {
+		req.Bucket = s3pkg.CredentialProfileBucket
 	}
 	b := store.S3Bucket{
 		ID: ulid.New(), Name: req.Name, Endpoint: req.Endpoint, Region: req.Region,

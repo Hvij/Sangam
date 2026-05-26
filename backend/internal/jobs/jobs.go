@@ -38,7 +38,10 @@ type Client struct {
 func New(ctx context.Context, pool *pgxpool.Pool, deps Deps) (*Client, error) {
 	driver := riverpgxv5.New(pool)
 
-	migrator := rivermigrate.New(driver, nil)
+	migrator, err := rivermigrate.New(driver, nil)
+	if err != nil {
+		return nil, fmt.Errorf("river migrate init: %w", err)
+	}
 	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
 		return nil, fmt.Errorf("river migrate: %w", err)
 	}

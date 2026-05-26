@@ -47,7 +47,7 @@ export function RunDetailPage() {
         <h3>Live log</h3>
         <pre style={{ background: 'var(--bg-subtle)', padding: 12, borderRadius: 8, fontSize: 12, maxHeight: 360, overflow: 'auto' }}>
           {logs.data?.items?.map((l) => `[${l.Level}] ${l.Message}\n`).join('')}
-          {live.map((m, i) => `→ ${JSON.stringify(m)}\n`).join('')}
+          {live.map((m) => `→ ${JSON.stringify(m)}\n`).join('')}
         </pre>
       </div>
     </div>

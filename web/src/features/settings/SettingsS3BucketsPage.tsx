@@ -6,7 +6,11 @@ import { Btn } from '@/components/sangam/Btn';
 import { Pill } from '@/components/sangam/Pill';
 import { EmptyState } from '@/components/EmptyState';
 
-export function SettingsS3BucketsPage() {
+interface SettingsS3BucketsPageProps {
+  embedded?: boolean;
+}
+
+export function SettingsS3BucketsPage({ embedded = false }: SettingsS3BucketsPageProps = {}) {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['s3-buckets'], queryFn: () => api.listS3Buckets() });
   const [name, setName] = useState('');
@@ -32,7 +36,10 @@ export function SettingsS3BucketsPage() {
 
   return (
     <div>
-      <PageHead title="S3 buckets" desc="Registered S3 endpoints. Access key + secret are optional — leave blank when ClickHouse has IAM access to the path." />
+      {!embedded && (
+        <PageHead title="S3 buckets" desc="Registered S3 endpoints. Access key + secret are optional — leave blank when ClickHouse has IAM access to the path." />
+      )}
+      {embedded && <h2 style={{ fontSize: 18, fontWeight: 500, marginBottom: 12 }}>S3 buckets</h2>}
       <div className="sg-card" style={{ padding: 18, marginBottom: 16 }}>
         <h3>Add bucket</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>

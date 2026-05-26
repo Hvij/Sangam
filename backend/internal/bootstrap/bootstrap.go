@@ -17,7 +17,10 @@ func Run(ctx context.Context, cfg config.Config, db *store.DB, chMgr *ch.Manager
 		return err
 	}
 
-	c, err := db.GetClusterByName(ctx, "default")
+	c, err := db.GetDefaultCluster(ctx)
+	if store.IsNotFound(err) {
+		c, err = db.GetClusterByName(ctx, "default")
+	}
 	if store.IsNotFound(err) {
 		slog.Info("clickhouse not configured — admin must set credentials in Settings")
 		return nil

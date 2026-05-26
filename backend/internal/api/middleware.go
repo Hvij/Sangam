@@ -50,7 +50,10 @@ func RequireAuth(db *store.DB, next http.Handler) http.Handler {
 func RequireConnection(db *store.DB, chMgr *ch.Manager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, err := db.GetClusterByName(r.Context(), "default"); err != nil {
+			if _, err := db.GetDefaultCluster(r.Context()); err != nil {
+				if store.IsNotFound(err) {
+					_, err = db.GetClusterByName(r.Context(), "default")
+				}
 				if store.IsNotFound(err) {
 					WriteProblem(w, r, http.StatusServiceUnavailable,
 						"connection-not-configured",

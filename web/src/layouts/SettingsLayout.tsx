@@ -48,7 +48,7 @@ export function SettingsLayout({ user }: SettingsLayoutProps) {
               Users & access
             </NavLink>
             <NavLink
-              to="/settings/kafka-brokers"
+              to="/settings/sources"
               className={({ isActive }) => `sg-nav-item ${isActive ? 'active' : ''}`}
               style={({ isActive }) => ({
                 textDecoration: 'none',
@@ -57,10 +57,10 @@ export function SettingsLayout({ user }: SettingsLayoutProps) {
                 marginBottom: -1,
               })}
             >
-              Kafka brokers
+              Sources
             </NavLink>
             <NavLink
-              to="/settings/s3-buckets"
+              to="/settings/api-tokens"
               className={({ isActive }) => `sg-nav-item ${isActive ? 'active' : ''}`}
               style={({ isActive }) => ({
                 textDecoration: 'none',
@@ -69,7 +69,7 @@ export function SettingsLayout({ user }: SettingsLayoutProps) {
                 marginBottom: -1,
               })}
             >
-              S3 buckets
+              API tokens
             </NavLink>
           </>
         )}

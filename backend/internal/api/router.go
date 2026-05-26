@@ -72,12 +72,33 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 				authH.ChangePassword(w, req)
 			})
 
+			r.Get("/clusters", clusterH.List)
+			r.With(RequireRole("admin")).Post("/clusters", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "cluster.create", "cluster", "", nil)
+				clusterH.Create(w, req)
+			})
 			r.Get("/clusters/default", clusterH.GetDefault)
 			r.With(RequireRole("admin")).Patch("/clusters/default", func(w http.ResponseWriter, req *http.Request) {
 				req = SetAudit(req, "cluster.update", "cluster", "default", nil)
 				clusterH.PatchDefault(w, req)
 			})
 			r.Post("/clusters/default/test", clusterH.TestDefault)
+			r.Route("/clusters/{name}", func(r chi.Router) {
+				r.Get("/", clusterH.Get)
+				r.Post("/test", clusterH.Test)
+				r.With(RequireRole("admin")).Patch("/", func(w http.ResponseWriter, req *http.Request) {
+					req = SetAudit(req, "cluster.update", "cluster", chi.URLParam(req, "name"), nil)
+					clusterH.Patch(w, req)
+				})
+				r.With(RequireRole("admin")).Delete("/", func(w http.ResponseWriter, req *http.Request) {
+					req = SetAudit(req, "cluster.delete", "cluster", chi.URLParam(req, "name"), nil)
+					clusterH.Delete(w, req)
+				})
+				r.With(RequireRole("admin")).Post("/activate", func(w http.ResponseWriter, req *http.Request) {
+					req = SetAudit(req, "cluster.activate", "cluster", chi.URLParam(req, "name"), nil)
+					clusterH.Activate(w, req)
+				})
+			})
 
 			// Routes that need a configured ClickHouse cluster.
 			r.Group(func(r chi.Router) {

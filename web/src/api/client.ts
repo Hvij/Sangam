@@ -70,8 +70,10 @@ export interface UserListItem {
 }
 
 export interface Cluster {
+  id?: string;
   name: string;
   configured: boolean;
+  is_default?: boolean;
   host: string;
   port: number;
   database: string;
@@ -81,6 +83,15 @@ export interface Cluster {
   version?: string;
   connected: boolean;
 }
+
+export type ClusterFormBody = {
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password?: string;
+  secure: boolean;
+};
 
 export interface ClusterTestResult {
   connected: boolean;
@@ -138,30 +149,35 @@ export const api = {
       body: JSON.stringify({ new_password, confirm_password }),
     }),
 
-  getCluster: () => request<Cluster>('/api/v1/clusters/default'),
+  listClusters: () => request<{ items: Cluster[] }>('/api/v1/clusters'),
 
-  patchCluster: (body: {
-    host: string;
-    port: number;
-    database: string;
-    username: string;
-    password?: string;
-    secure: boolean;
-  }) =>
-    request<Cluster>('/api/v1/clusters/default', {
+  getCluster: (name = 'default') =>
+    request<Cluster>(`/api/v1/clusters/${encodeURIComponent(name)}`),
+
+  getActiveCluster: () => request<Cluster>('/api/v1/clusters/default'),
+
+  createCluster: (body: ClusterFormBody & { name: string }) =>
+    request<Cluster>('/api/v1/clusters', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  patchCluster: (name: string, body: ClusterFormBody) =>
+    request<Cluster>(`/api/v1/clusters/${encodeURIComponent(name)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
 
-  testCluster: (body?: {
-    host: string;
-    port: number;
-    database: string;
-    username: string;
-    password?: string;
-    secure: boolean;
-  }) =>
-    request<ClusterTestResult>('/api/v1/clusters/default/test', {
+  deleteCluster: (name: string) =>
+    request<void>(`/api/v1/clusters/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  activateCluster: (name: string) =>
+    request<Cluster>(`/api/v1/clusters/${encodeURIComponent(name)}/activate`, {
+      method: 'POST',
+    }),
+
+  testCluster: (name: string, body?: ClusterFormBody) =>
+    request<ClusterTestResult>(`/api/v1/clusters/${encodeURIComponent(name)}/test`, {
       method: 'POST',
       body: body ? JSON.stringify(body) : undefined,
     }),

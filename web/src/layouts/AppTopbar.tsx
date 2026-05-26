@@ -13,7 +13,7 @@ interface AppTopbarProps {
 export function AppTopbar({ user, onLogout }: AppTopbarProps) {
   const { data: cluster } = useQuery({
     queryKey: ['cluster'],
-    queryFn: () => api.getCluster(),
+    queryFn: () => api.getActiveCluster(),
     refetchInterval: 10_000,
   });
 

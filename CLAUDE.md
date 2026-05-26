@@ -1,3 +1,8 @@
+---
+description: 
+alwaysApply: true
+---
+
 # Sangam — ClickHouse Control Plane
 
 > **Sangam** (संगम) — Sanskrit/Hindi for the confluence where rivers meet. This tool is where Kafka streams, S3 buckets, materialized views, workflows, and observability come together to give a team one place to operate ClickHouse.
@@ -56,13 +61,13 @@ Other users (engineer, viewer) live in Postgres normally, with Argon2id password
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Backend language | **Go 1.22+** | Single static binary, multi-arch Docker, great concurrency for ingest workers. |
+| Backend language | **Go 1.26+** | Single static binary, multi-arch Docker, great concurrency for ingest workers. |
 | HTTP router | **chi v5** (`github.com/go-chi/chi/v5`) | Stdlib-compatible, lightweight, no framework lock-in. |
 | WebSocket | **nhooyr.io/websocket** | Modern, context-aware. |
 | ClickHouse driver | **`github.com/ClickHouse/clickhouse-go/v2`** | Official, pooling, async insert, batch streaming. Native protocol (port 9000) default. |
 | Kafka client | **`github.com/segmentio/kafka-go`** | Pure Go, no CGo, idiomatic. Used only for schema sampling — ClickHouse Kafka engine does actual consumption. |
 | AWS / S3 | **`github.com/aws/aws-sdk-go-v2`** | Use `feature/s3/manager` for downloads. |
-| State DB | **Postgres 16** | Required for team mode (users, transactional jobs, audit). |
+| State DB | **Postgres 18** | Required for team mode (users, transactional jobs, audit). |
 | Job queue | **River** (`github.com/riverqueue/river`) | Postgres-backed, transactional enqueue. |
 | Migrations | **`golang-migrate/migrate/v4`** | `//go:embed migrations/*.sql`. |
 | Query layer | **sqlc** | Type-safe SQL. No ORM. |
@@ -71,7 +76,7 @@ Other users (engineer, viewer) live in Postgres normally, with Argon2id password
 | Validation | **`go-playground/validator/v10`** | Standard. |
 | OpenAPI | **`oapi-codegen`** | Spec-first, generates both server stubs and TS client. |
 | SQL parser | **`github.com/AfterShip/clickhouse-sql-parser`** | ClickHouse-aware. |
-| Frontend | **React 18 + TypeScript 5 + Vite** | |
+| Frontend | **React 19 + TypeScript 6 + Vite** | |
 | Styling | **Tailwind CSS 4 + shadcn/ui** | |
 | State (FE) | **TanStack Query** (server state) + **Zustand** (client state) | |
 | Graph viz | **React Flow** | For DAGs, MV lineage, ingestion topology. |

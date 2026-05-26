@@ -47,17 +47,18 @@ type SessionUser struct {
 
 // Cluster is a ClickHouse cluster row.
 type Cluster struct {
-	ID                ulid.ID
-	Name              string
-	Host              string
-	Port              int
-	Database          string
-	Username          string
-	PasswordEncrypted []byte
-	Secure            bool
+	ID                 ulid.ID
+	Name               string
+	Host               string
+	Port               int
+	Database           string
+	Username           string
+	PasswordEncrypted  []byte
+	Secure             bool
+	IsDefault          bool
 	ConnectionSettings json.RawMessage
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // GetUserByEmail loads a user by email.
@@ -215,12 +216,54 @@ func (db *DB) InsertLoginAttempt(ctx context.Context, email string, success bool
 func (db *DB) GetClusterByName(ctx context.Context, name string) (Cluster, error) {
 	var c Cluster
 	err := db.pool.QueryRow(ctx, `
-SELECT id, name, host, port, database, username, password_encrypted, secure, connection_settings, created_at, updated_at
+SELECT id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings, created_at, updated_at
 FROM clickhouse_clusters WHERE name = $1`, name).Scan(
 		&c.ID, &c.Name, &c.Host, &c.Port, &c.Database, &c.Username, &c.PasswordEncrypted,
-		&c.Secure, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
+		&c.Secure, &c.IsDefault, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
 	)
 	return c, err
+}
+
+// GetDefaultCluster returns the active default cluster.
+func (db *DB) GetDefaultCluster(ctx context.Context) (Cluster, error) {
+	var c Cluster
+	err := db.pool.QueryRow(ctx, `
+SELECT id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings, created_at, updated_at
+FROM clickhouse_clusters WHERE is_default = true LIMIT 1`).Scan(
+		&c.ID, &c.Name, &c.Host, &c.Port, &c.Database, &c.Username, &c.PasswordEncrypted,
+		&c.Secure, &c.IsDefault, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
+	)
+	return c, err
+}
+
+// ListClusters returns all registered ClickHouse clusters.
+func (db *DB) ListClusters(ctx context.Context) ([]Cluster, error) {
+	rows, err := db.pool.Query(ctx, `
+SELECT id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings, created_at, updated_at
+FROM clickhouse_clusters ORDER BY is_default DESC, name ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cluster
+	for rows.Next() {
+		var c Cluster
+		if err := rows.Scan(
+			&c.ID, &c.Name, &c.Host, &c.Port, &c.Database, &c.Username, &c.PasswordEncrypted,
+			&c.Secure, &c.IsDefault, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// CountClusters returns how many clusters exist.
+func (db *DB) CountClusters(ctx context.Context) (int64, error) {
+	var n int64
+	err := db.pool.QueryRow(ctx, `SELECT count(*) FROM clickhouse_clusters`).Scan(&n)
+	return n, err
 }
 
 // UpsertCluster saves cluster configuration.
@@ -230,20 +273,60 @@ func (db *DB) UpsertCluster(ctx context.Context, c Cluster) (Cluster, error) {
 		settings = json.RawMessage(`{}`)
 	}
 	err := db.pool.QueryRow(ctx, `
-INSERT INTO clickhouse_clusters (id, name, host, port, database, username, password_encrypted, secure, connection_settings)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO clickhouse_clusters (id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (name) DO UPDATE SET
   host = EXCLUDED.host, port = EXCLUDED.port, database = EXCLUDED.database,
   username = EXCLUDED.username, password_encrypted = EXCLUDED.password_encrypted,
-  secure = EXCLUDED.secure, connection_settings = EXCLUDED.connection_settings,
+  secure = EXCLUDED.secure, is_default = EXCLUDED.is_default,
+  connection_settings = EXCLUDED.connection_settings,
   updated_at = now()
-RETURNING id, name, host, port, database, username, password_encrypted, secure, connection_settings, created_at, updated_at`,
-		c.ID[:], c.Name, c.Host, c.Port, c.Database, c.Username, c.PasswordEncrypted, c.Secure, settings,
+RETURNING id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings, created_at, updated_at`,
+		c.ID[:], c.Name, c.Host, c.Port, c.Database, c.Username, c.PasswordEncrypted, c.Secure, c.IsDefault, settings,
 	).Scan(
 		&c.ID, &c.Name, &c.Host, &c.Port, &c.Database, &c.Username, &c.PasswordEncrypted,
-		&c.Secure, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
+		&c.Secure, &c.IsDefault, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
 	)
 	return c, err
+}
+
+// SetDefaultCluster marks one cluster as the active default.
+func (db *DB) SetDefaultCluster(ctx context.Context, name string) (Cluster, error) {
+	tx, err := db.pool.Begin(ctx)
+	if err != nil {
+		return Cluster{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `UPDATE clickhouse_clusters SET is_default = false WHERE is_default = true`); err != nil {
+		return Cluster{}, err
+	}
+	var c Cluster
+	err = tx.QueryRow(ctx, `
+UPDATE clickhouse_clusters SET is_default = true, updated_at = now() WHERE name = $1
+RETURNING id, name, host, port, database, username, password_encrypted, secure, is_default, connection_settings, created_at, updated_at`, name).Scan(
+		&c.ID, &c.Name, &c.Host, &c.Port, &c.Database, &c.Username, &c.PasswordEncrypted,
+		&c.Secure, &c.IsDefault, &c.ConnectionSettings, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return Cluster{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Cluster{}, err
+	}
+	return c, nil
+}
+
+// DeleteClusterByName removes a cluster by name.
+func (db *DB) DeleteClusterByName(ctx context.Context, name string) error {
+	tag, err := db.pool.Exec(ctx, `DELETE FROM clickhouse_clusters WHERE name = $1`, name)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 // InsertAuditLog appends an audit entry.

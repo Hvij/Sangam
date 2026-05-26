@@ -2,6 +2,7 @@ package ch
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"strings"
 	"time"
@@ -97,13 +98,15 @@ func NewClient(ctx context.Context, cfg ClusterConfig) (*Client, error) {
 }
 
 func openConn(ctx context.Context, cfg ClusterConfig, pool string) (driver.Conn, error) {
+	host := NormalizeHost(cfg.Host)
 	opts := &clickhouse.Options{
-		Addr: []string{fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)},
+		Addr: []string{fmt.Sprintf("%s:%d", host, cfg.Port)},
 		Auth: clickhouse.Auth{
 			Database: cfg.Database,
 			Username: cfg.Username,
 			Password: cfg.Password,
 		},
+		DialTimeout:  15 * time.Second,
 		MaxOpenConns: 10,
 		MaxIdleConns: 5,
 		Settings: clickhouse.Settings{
@@ -111,7 +114,10 @@ func openConn(ctx context.Context, cfg ClusterConfig, pool string) (driver.Conn,
 		},
 	}
 	if cfg.Secure {
-		opts.TLS = nil // use default TLS when secure=true in production
+		opts.TLS = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			ServerName: host,
+		}
 	}
 	conn, err := clickhouse.Open(opts)
 	if err != nil {

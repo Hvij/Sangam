@@ -13,7 +13,7 @@ export function AppShell({ user, onLogout }: AppShellProps) {
     <div className="sg-frame">
       <AppTopbar user={user} onLogout={onLogout} />
       <div className="sg-body">
-        <AppSidebar />
+        <AppSidebar user={user} />
         <main className="sg-main">
           <Outlet />
         </main>

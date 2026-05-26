@@ -7,6 +7,7 @@ import { Pill } from '@/components/sangam/Pill';
 
 interface SettingsUsersPageProps {
   user: User;
+  embedded?: boolean;
 }
 
 const ROLES = ['admin', 'engineer', 'viewer'] as const;
@@ -17,7 +18,7 @@ function rolePillKind(role: string): 'info' | 'success' | 'neutral' {
   return 'neutral';
 }
 
-export function SettingsUsersPage({ user: currentUser }: SettingsUsersPageProps) {
+export function SettingsUsersPage({ user: currentUser, embedded = false }: SettingsUsersPageProps) {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ['users'],
@@ -74,15 +75,23 @@ export function SettingsUsersPage({ user: currentUser }: SettingsUsersPageProps)
 
   return (
     <>
-      <PageHead
-        title="Users & access"
-        desc="Manage team members, roles, and account status. Default admin credentials are controlled via .env and synced on backend restart."
-        actions={
+      {!embedded ? (
+        <PageHead
+          title="Users & access"
+          desc="Manage team members, roles, and account status. Default admin credentials are controlled via .env and synced on backend restart."
+          actions={
+            <Btn variant="primary" onClick={() => setShowAdd(true)}>
+              + Add user
+            </Btn>
+          }
+        />
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
           <Btn variant="primary" onClick={() => setShowAdd(true)}>
             + Add user
           </Btn>
-        }
-      />
+        </div>
+      )}
       {message && (
         <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>{message}</p>
       )}

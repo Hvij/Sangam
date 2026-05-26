@@ -1,12 +1,15 @@
-import { IconSettings } from '@tabler/icons-react';
-import { NavLink } from 'react-router-dom';
+import { IconSettings, IconShield } from '@tabler/icons-react';
+import { NavLink, useLocation } from 'react-router-dom';
 import { NAV_PHASE1 } from './nav';
+import type { User } from '@/api/client';
 
 interface AppSidebarProps {
   activeId?: string;
+  user?: User;
 }
 
-export function AppSidebar({ activeId }: AppSidebarProps) {
+export function AppSidebar({ activeId, user }: AppSidebarProps) {
+  const location = useLocation();
   return (
     <nav className="sg-sidebar">
       {NAV_PHASE1.map((it) => {
@@ -26,6 +29,16 @@ export function AppSidebar({ activeId }: AppSidebarProps) {
         );
       })}
       <div className="sg-nav-divider" />
+      {user?.role === 'admin' && (
+        <NavLink
+          to="/admin/credentials"
+          className={({ isActive }) => `sg-nav-item ${isActive || location.pathname.startsWith('/admin') ? 'active' : ''}`}
+          style={{ textDecoration: 'none' }}
+        >
+          <IconShield size={17} className="sg-nav-icon" />
+          <span>Administration</span>
+        </NavLink>
+      )}
       <NavLink
         to="/settings"
         className={({ isActive }) => `sg-nav-item ${isActive ? 'active' : ''}`}

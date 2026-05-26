@@ -5,7 +5,11 @@ import { PageHead } from '@/components/sangam/PageHead';
 import { Btn } from '@/components/sangam/Btn';
 import { EmptyState } from '@/components/EmptyState';
 
-export function SettingsKafkaBrokersPage() {
+interface SettingsKafkaBrokersPageProps {
+  embedded?: boolean;
+}
+
+export function SettingsKafkaBrokersPage({ embedded = false }: SettingsKafkaBrokersPageProps = {}) {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['kafka-brokers'], queryFn: () => api.listKafkaBrokers() });
   const [name, setName] = useState('');
@@ -28,7 +32,10 @@ export function SettingsKafkaBrokersPage() {
 
   return (
     <div>
-      <PageHead title="Kafka brokers" desc="Registered brokers used by the pipeline wizard. Open connections only — SASL/TLS will land in a later phase." />
+      {!embedded && (
+        <PageHead title="Kafka brokers" desc="Registered brokers used by the pipeline wizard. Open connections only — SASL/TLS will land in a later phase." />
+      )}
+      {embedded && <h2 style={{ fontSize: 18, fontWeight: 500, marginBottom: 12 }}>Kafka brokers</h2>}
       <div className="sg-card" style={{ padding: 18, marginBottom: 16 }}>
         <h3>Add broker</h3>
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
