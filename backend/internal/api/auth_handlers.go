@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -57,7 +58,31 @@ func (h *AuthHandlers) LoginDefaults(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Login authenticates a user.
+// providers returns the ordered authentication chain: the env-only admin first, then
+// database users. The admin email is reserved so a stale users row cannot shadow it.
+func (h *AuthHandlers) providers() []auth.Provider {
+	return []auth.Provider{
+		&auth.EnvAdminProvider{Email: h.BootstrapEmail, Password: h.BootstrapPassword},
+		&auth.LocalDBProvider{
+			ReservedEmail: h.BootstrapEmail,
+			Lookup: func(ctx context.Context, email string) (auth.DBUser, bool, error) {
+				u, err := h.DB.GetUserByEmail(ctx, email)
+				if store.IsNotFound(err) {
+					return auth.DBUser{}, false, nil
+				}
+				if err != nil {
+					return auth.DBUser{}, false, err
+				}
+				return auth.DBUser{
+					ID: u.ID, Email: u.Email, PasswordHash: u.PasswordHash,
+					Name: u.Name, Role: u.Role, MustChangePassword: u.MustChangePassword,
+				}, true, nil
+			},
+		},
+	}
+}
+
+// Login authenticates against the provider chain and issues a session cookie.
 func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -70,29 +95,41 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusTooManyRequests, "rate-limited", "Too many login attempts", "Try again in 15 minutes")
 		return
 	}
-	u, err := h.DB.GetUserByEmail(ctx, req.Email)
-	if err != nil {
-		_ = h.DB.InsertLoginAttempt(ctx, req.Email, false)
-		WriteProblem(w, r, http.StatusUnauthorized, "invalid-credentials", "Invalid credentials", "Email or password is incorrect")
-		return
+
+	var identity auth.Identity
+	matched := false
+	for _, p := range h.providers() {
+		id, ok, err := p.Authenticate(ctx, req.Email, req.Password)
+		if err != nil {
+			WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", "")
+			return
+		}
+		if ok {
+			identity, matched = id, true
+			break
+		}
 	}
-	ok, err := auth.VerifyPassword(req.Password, u.PasswordHash)
-	if err != nil || !ok {
+	if !matched {
 		_ = h.DB.InsertLoginAttempt(ctx, req.Email, false)
 		WriteProblem(w, r, http.StatusUnauthorized, "invalid-credentials", "Invalid credentials", "Email or password is incorrect")
 		return
 	}
 	_ = h.DB.InsertLoginAttempt(ctx, req.Email, true)
-	_ = h.DB.UpdateUserLastLogin(ctx, u.ID)
 
 	token, tokenHash, err := auth.NewSessionToken()
 	if err != nil {
 		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", "")
 		return
 	}
+	var userID *ulid.ID
+	if !identity.IsAdminSession {
+		uid := identity.UserID
+		userID = &uid
+		_ = h.DB.UpdateUserLastLogin(ctx, identity.UserID)
+	}
 	sid := ulid.New()
 	expires := time.Now().Add(h.SessionTTL)
-	if err := h.DB.CreateSession(ctx, sid, u.ID, tokenHash, expires, r.UserAgent(), r.RemoteAddr); err != nil {
+	if err := h.DB.CreateSession(ctx, sid, userID, identity.IsAdminSession, tokenHash, expires, r.UserAgent(), r.RemoteAddr); err != nil {
 		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", "")
 		return
 	}
@@ -105,7 +142,7 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		Expires:  expires,
 		MaxAge:   int(h.SessionTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, loginResponse{User: toUserResponse(u)})
+	writeJSON(w, http.StatusOK, loginResponse{User: identityToUserResponse(identity)})
 }
 
 // Logout ends the session.
@@ -119,11 +156,16 @@ func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Me returns the current user.
+// Me returns the current user. The env-admin identity is resolved from the session
+// context, not the database (the admin has no users row).
 func (h *AuthHandlers) Me(w http.ResponseWriter, r *http.Request) {
 	u, ok := UserFromContext(r.Context())
 	if !ok {
 		WriteProblem(w, r, http.StatusUnauthorized, "unauthorized", "Not authenticated", "")
+		return
+	}
+	if u.IsAdminSession {
+		writeJSON(w, http.StatusOK, userResponse{Email: u.Email, Name: u.Name, Role: u.Role})
 		return
 	}
 	dbUser, err := h.DB.GetUserByID(r.Context(), u.ID)
@@ -139,6 +181,12 @@ func (h *AuthHandlers) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	u, ok := UserFromContext(r.Context())
 	if !ok {
 		WriteProblem(w, r, http.StatusUnauthorized, "unauthorized", "Not authenticated", "")
+		return
+	}
+	if u.IsAdminSession {
+		WriteProblem(w, r, http.StatusForbidden, "admin-password-env-managed",
+			"Admin password is managed in the environment",
+			"Edit SANGAM_BOOTSTRAP_ADMIN_PASSWORD in your .env and restart the backend.")
 		return
 	}
 	var req changePasswordRequest
@@ -171,6 +219,19 @@ func toUserResponse(u store.User) userResponse {
 		ID: u.ID.String(), Email: u.Email, Name: u.Name, Role: u.Role,
 		MustChangePassword: u.MustChangePassword,
 	}
+}
+
+// identityToUserResponse renders a freshly authenticated identity. The env-admin has no
+// ULID, so its ID is left empty.
+func identityToUserResponse(id auth.Identity) userResponse {
+	resp := userResponse{
+		Email: id.Email, Name: id.Name, Role: id.Role,
+		MustChangePassword: id.MustChangePassword,
+	}
+	if !id.IsAdminSession {
+		resp.ID = id.UserID.String()
+	}
+	return resp
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {

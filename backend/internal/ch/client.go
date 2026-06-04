@@ -9,6 +9,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/sangam/sangam/backend/internal/ulid"
 )
 
 // ClusterConfig holds connection parameters.
@@ -30,12 +31,12 @@ type Client struct {
 
 // TableRow is a row from system.tables listing.
 type TableRow struct {
-	Database      string
-	Name          string
-	Engine        string
-	TotalRows     uint64
-	TotalBytes    uint64
-	MetadataMod   time.Time
+	Database    string
+	Name        string
+	Engine      string
+	TotalRows   uint64
+	TotalBytes  uint64
+	MetadataMod time.Time
 }
 
 // TableDetail is detailed table metadata.
@@ -100,7 +101,8 @@ func NewClient(ctx context.Context, cfg ClusterConfig) (*Client, error) {
 func openConn(ctx context.Context, cfg ClusterConfig, pool string) (driver.Conn, error) {
 	host := NormalizeHost(cfg.Host)
 	opts := &clickhouse.Options{
-		Addr: []string{fmt.Sprintf("%s:%d", host, cfg.Port)},
+		Addr:     []string{fmt.Sprintf("%s:%d", host, cfg.Port)},
+		Protocol: protocolForPort(cfg.Port),
 		Auth: clickhouse.Auth{
 			Database: cfg.Database,
 			Username: cfg.Username,
@@ -129,6 +131,19 @@ func openConn(ctx context.Context, cfg ClusterConfig, pool string) (driver.Conn,
 	}
 	_ = pool
 	return conn, nil
+}
+
+// protocolForPort selects the ClickHouse wire protocol from the port. The HTTP interface
+// (8123 plaintext, 8443 TLS) is common in managed/Cloud and reverse-proxied setups; the
+// native protocol (9000 plaintext, 9440 TLS) is the default everywhere else. Pair 8443/9440
+// with the "secure" toggle for TLS.
+func protocolForPort(port int) clickhouse.Protocol {
+	switch port {
+	case 8123, 8443:
+		return clickhouse.HTTP
+	default:
+		return clickhouse.Native
+	}
 }
 
 // Close closes both connections.
@@ -235,7 +250,11 @@ ORDER BY position
 }
 
 func chCtx(ctx context.Context, suffix string) context.Context {
-	return clickhouse.Context(ctx, clickhouse.WithQueryID(fmt.Sprintf("sangam:api:%s", suffix)))
+	// Append a unique run-id so concurrent introspection queries don't collide on
+	// query_id — ClickHouse rejects duplicate concurrent ids with code 216 ("Query
+	// with id ... is already running"). The "sangam:api:<suffix>" prefix keeps them
+	// attributable in system.query_log (CLAUDE.md §5.6).
+	return clickhouse.Context(ctx, clickhouse.WithQueryID(fmt.Sprintf("sangam:api:%s:%s", suffix, ulid.New().String())))
 }
 
 // Exec runs a statement on the user pool with a Sangam-prefixed query id of the form

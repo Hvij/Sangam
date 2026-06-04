@@ -20,17 +20,17 @@ type PipelinesHandlers struct {
 }
 
 type pipelineResponse struct {
-	ID                  string          `json:"id"`
-	Name                string          `json:"name"`
-	SourceKind          string          `json:"source_kind"`
-	SourceConfig        json.RawMessage `json:"source_config"`
-	TargetDatabase      string          `json:"target_database"`
-	TargetTable         string          `json:"target_table"`
-	KafkaEngineTable    string          `json:"kafka_engine_table,omitempty"`
-	MVName              string          `json:"mv_name,omitempty"`
-	Mode                string          `json:"mode"`
-	IsPaused            bool            `json:"is_paused"`
-	CreatedBy           string          `json:"created_by,omitempty"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	SourceKind       string          `json:"source_kind"`
+	SourceConfig     json.RawMessage `json:"source_config"`
+	TargetDatabase   string          `json:"target_database"`
+	TargetTable      string          `json:"target_table"`
+	KafkaEngineTable string          `json:"kafka_engine_table,omitempty"`
+	MVName           string          `json:"mv_name,omitempty"`
+	Mode             string          `json:"mode"`
+	IsPaused         bool            `json:"is_paused"`
+	CreatedBy        string          `json:"created_by,omitempty"`
 }
 
 // List returns pipelines, optionally filtered by ?source_kind=kafka|s3.
@@ -81,6 +81,25 @@ func (h *PipelinesHandlers) CreateKafka(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	plan := kafka.GeneratePlan(in)
+
+	// Ensure the engine / MV / sink databases exist before the table DDLs run.
+	engDB, mvDB := in.KafkaEngineDB, in.MVDB
+	if engDB == "" {
+		engDB = "kafka_engine"
+	}
+	if mvDB == "" {
+		mvDB = "kafka_mv"
+	}
+	for _, db := range []string{in.TargetDatabase, engDB, mvDB} {
+		if db == "" {
+			continue
+		}
+		ddl := "CREATE DATABASE IF NOT EXISTS `" + strings.ReplaceAll(db, "`", "``") + "`"
+		if err := client.Exec(r.Context(), ddl, "pipeline-kafka-db", in.PipelineName); err != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to create pipeline database", err.Error())
+			return
+		}
+	}
 
 	// Run in order: target table → kafka_engine table → materialized view.
 	for _, stmt := range []string{plan.TargetTableSQL, plan.KafkaEngineSQL, plan.MaterializedViewSQL} {

@@ -503,7 +503,9 @@ export interface KafkaPipelineBody {
   json_mode: boolean;
   order_by?: string;
   event_time_column?: string;
+  event_time_default?: string;
   use_replacing?: boolean;
+  partition_by?: string;
 }
 
 export interface KafkaDDLPlan {

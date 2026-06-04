@@ -34,10 +34,13 @@ type User struct {
 	UpdatedAt          time.Time
 }
 
-// SessionUser is session joined with user.
+// SessionUser is a session left-joined with its user. For an env-admin session
+// (IsAdminSession=true) there is no users row: UserID is the zero value and the user
+// fields are empty — the caller fills identity from configuration.
 type SessionUser struct {
 	SessionID          ulid.ID
 	UserID             ulid.ID
+	IsAdminSession     bool
 	ExpiresAt          time.Time
 	Email              string
 	Name               string
@@ -109,14 +112,6 @@ UPDATE users SET password_hash = $2, must_change_password = false, updated_at = 
 	return err
 }
 
-// SyncBootstrapUser updates password from env and clears must_change_password.
-func (db *DB) SyncBootstrapUser(ctx context.Context, id ulid.ID, hash string) error {
-	_, err := db.pool.Exec(ctx, `
-UPDATE users SET password_hash = $2, must_change_password = false, updated_at = now() WHERE id = $1`,
-		id[:], hash)
-	return err
-}
-
 // ListUsers returns all users ordered by email.
 func (db *DB) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := db.pool.Query(ctx, `
@@ -170,25 +165,54 @@ func (db *DB) UpdateUserLastLogin(ctx context.Context, id ulid.ID) error {
 	return err
 }
 
-// CreateSession inserts a session.
-func (db *DB) CreateSession(ctx context.Context, id, userID ulid.ID, tokenHash []byte, expires time.Time, ua, ip string) error {
+// CreateSession inserts a session. userID is nil for an env-admin session, which sets
+// is_admin_session and carries no users foreign key.
+func (db *DB) CreateSession(ctx context.Context, id ulid.ID, userID *ulid.ID, isAdmin bool, tokenHash []byte, expires time.Time, ua, ip string) error {
+	var uid []byte
+	if userID != nil {
+		uid = userID[:]
+	}
 	_, err := db.pool.Exec(ctx, `
-INSERT INTO sessions (id, user_id, token_hash, expires_at, user_agent, ip_address)
-VALUES ($1, $2, $3, $4, $5, $6)`,
-		id[:], userID[:], tokenHash, expires, ua, ip)
+INSERT INTO sessions (id, user_id, is_admin_session, token_hash, expires_at, user_agent, ip_address)
+VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		id[:], uid, isAdmin, tokenHash, expires, ua, ip)
 	return err
 }
 
-// GetSessionByTokenHash loads session with user.
+// GetSessionByTokenHash loads a live session left-joined with its user. Admin sessions
+// have no user row; their identity is resolved from configuration by the caller.
 func (db *DB) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (SessionUser, error) {
 	var s SessionUser
+	var uid []byte
+	var email, name, role *string
+	var mustChange *bool
 	err := db.pool.QueryRow(ctx, `
-SELECT s.id, s.user_id, s.expires_at, u.email, u.name, u.role, u.must_change_password
-FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.token_hash = $1 AND s.expires_at > now() AND u.is_active = true`, tokenHash).Scan(
-		&s.SessionID, &s.UserID, &s.ExpiresAt, &s.Email, &s.Name, &s.Role, &s.MustChangePassword,
+SELECT s.id, s.user_id, s.is_admin_session, s.expires_at, u.email, u.name, u.role, u.must_change_password
+FROM sessions s
+LEFT JOIN users u ON u.id = s.user_id
+WHERE s.token_hash = $1 AND s.expires_at > now()
+  AND (s.is_admin_session = true OR (u.id IS NOT NULL AND u.is_active = true))`, tokenHash).Scan(
+		&s.SessionID, &uid, &s.IsAdminSession, &s.ExpiresAt, &email, &name, &role, &mustChange,
 	)
-	return s, err
+	if err != nil {
+		return s, err
+	}
+	if len(uid) == 16 {
+		copy(s.UserID[:], uid)
+	}
+	if email != nil {
+		s.Email = *email
+	}
+	if name != nil {
+		s.Name = *name
+	}
+	if role != nil {
+		s.Role = *role
+	}
+	if mustChange != nil {
+		s.MustChangePassword = *mustChange
+	}
+	return s, nil
 }
 
 // DeleteSessionByTokenHash removes a session.
@@ -329,16 +353,17 @@ func (db *DB) DeleteClusterByName(ctx context.Context, name string) error {
 	return nil
 }
 
-// InsertAuditLog appends an audit entry.
-func (db *DB) InsertAuditLog(ctx context.Context, id ulid.ID, actorUserID *ulid.ID, actorKind, action, resourceKind, resourceID, requestID, ip, ua string, before, after json.RawMessage) error {
+// InsertAuditLog appends an audit entry. actorEmail records the acting principal's
+// email directly so env-admin actions (which have no actor_user_id) stay attributable.
+func (db *DB) InsertAuditLog(ctx context.Context, id ulid.ID, actorUserID *ulid.ID, actorKind, actorEmail, action, resourceKind, resourceID, requestID, ip, ua string, before, after json.RawMessage) error {
 	var actorBytes []byte
 	if actorUserID != nil {
 		actorBytes = actorUserID[:]
 	}
 	_, err := db.pool.Exec(ctx, `
-INSERT INTO audit_log (id, actor_user_id, actor_kind, action, resource_kind, resource_id, before_state, after_state, request_id, ip_address, user_agent)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		id[:], actorBytes, actorKind, action, resourceKind, resourceID, before, after, requestID, ip, ua)
+INSERT INTO audit_log (id, actor_user_id, actor_kind, actor_email, action, resource_kind, resource_id, before_state, after_state, request_id, ip_address, user_agent)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		id[:], actorBytes, actorKind, actorEmail, action, resourceKind, resourceID, before, after, requestID, ip, ua)
 	return err
 }
 

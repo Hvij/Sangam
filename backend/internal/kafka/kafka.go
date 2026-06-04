@@ -3,11 +3,11 @@
 // the messages are flat JSON, fallback to a single JSON column for nested data),
 // and DDL generation for the canonical ClickHouse pattern:
 //
-//   kafka_engine.<pipeline>  -- ENGINE = Kafka(...) JSONEachRow
-//        ↓ MV
-//   kafka_mv.<pipeline>      -- MATERIALIZED VIEW TO <target>
-//        ↓
-//   <target_database>.<target_table>  -- ReplacingMergeTree or MergeTree
+//	kafka_engine.<pipeline>  -- ENGINE = Kafka(...) JSONEachRow
+//	     ↓ MV
+//	kafka_mv.<pipeline>      -- MATERIALIZED VIEW TO <target>
+//	     ↓
+//	<target_database>.<target_table>  -- ReplacingMergeTree or MergeTree
 //
 // For now the package assumes "open" Kafka (no SASL/TLS), per the project plan;
 // the credential path can be re-introduced later once the brokers table fully
@@ -15,6 +15,7 @@
 package kafka
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -106,13 +107,18 @@ func SampleTopic(ctx context.Context, bootstrap, topic string, maxMessages int) 
 		if len(raw) == 0 {
 			continue
 		}
+		// UseNumber keeps the original numeric token (e.g. "12" vs "12.0") so we can tell
+		// integers from whole-valued floats — otherwise JSONEachRow chokes on "12.0" in an
+		// Int64 column at ingest time.
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err == nil {
+		if err := dec.Decode(&m); err == nil {
 			decoded = append(decoded, m)
 		}
 	}
 
-	schema, jsonMode := InferSchema(decoded)
+	schema, jsonMode := InferSchema(decoded, orderedKeysFromRaw(raws))
 	return SampleResult{
 		Topic:    topic,
 		Messages: decoded,
@@ -121,10 +127,74 @@ func SampleTopic(ctx context.Context, bootstrap, topic string, maxMessages int) 
 	}, nil
 }
 
+// orderedKeysFromRaw extracts top-level JSON keys in their original message order,
+// unioned across the sample (first-seen wins). json.Unmarshal into a map loses key
+// order, so we stream the raw bytes to recover the Kafka source field order — the sink
+// table columns are emitted in this order.
+func orderedKeysFromRaw(raws [][]byte) []string {
+	var order []string
+	seen := map[string]bool{}
+	for _, raw := range raws {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		tok, err := dec.Token()
+		if err != nil {
+			continue
+		}
+		if d, ok := tok.(json.Delim); !ok || d != '{' {
+			continue
+		}
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			key, _ := keyTok.(string)
+			if key != "" && !seen[key] {
+				seen[key] = true
+				order = append(order, key)
+			}
+			if err := skipJSONValue(dec); err != nil {
+				break
+			}
+		}
+	}
+	return order
+}
+
+// skipJSONValue consumes exactly one JSON value (scalar, object, or array) from dec.
+func skipJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok || (d != '{' && d != '[') {
+		return nil // scalar already consumed
+	}
+	depth := 1
+	for depth > 0 {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if dd, ok := t.(json.Delim); ok {
+			if dd == '{' || dd == '[' {
+				depth++
+			} else {
+				depth--
+			}
+		}
+	}
+	return nil
+}
+
 // InferSchema walks the sampled records and emits a column-per-key schema where
 // every value is a flat scalar. If any value is an object or array, the caller
 // receives jsonMode=true and should treat the payload as opaque JSON.
-func InferSchema(records []map[string]any) ([]InferredField, bool) {
+//
+// Output is ordered by orderedKeys (the Kafka source field order); any key not present
+// in orderedKeys is appended alphabetically so nothing is dropped.
+func InferSchema(records []map[string]any, orderedKeys []string) ([]InferredField, bool) {
 	if len(records) == 0 {
 		return nil, false
 	}
@@ -149,11 +219,58 @@ func InferSchema(records []map[string]any) ([]InferredField, bool) {
 		}
 	}
 	out := make([]InferredField, 0, len(seen))
-	for _, f := range seen {
-		out = append(out, *f)
+	emitted := make(map[string]bool, len(seen))
+	for _, k := range orderedKeys {
+		if f, ok := seen[k]; ok && !emitted[k] {
+			out = append(out, *f)
+			emitted[k] = true
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	leftover := make([]string, 0)
+	for k := range seen {
+		if !emitted[k] {
+			leftover = append(leftover, k)
+		}
+	}
+	sort.Strings(leftover)
+	for _, k := range leftover {
+		out = append(out, *seen[k])
+	}
+	for i := range out {
+		out[i].Type = refineNumericType(out[i].Name, out[i].Type)
+	}
 	return out, jsonMode
+}
+
+// amountTokens are field-name tokens that denote monetary/measure values, which can be
+// fractional even when every sampled value happened to be a whole number.
+var amountTokens = map[string]bool{
+	"price": true, "mrp": true, "cost": true, "charge": true, "discount": true,
+	"saving": true, "savings": true, "earning": true, "earnings": true, "paid": true,
+	"tax": true, "commission": true, "comission": true, "fee": true, "fees": true,
+	"weight": true, "amount": true, "amt": true, "rate": true, "balance": true,
+	"wac": true, "cogs": true, "gst": true, "igst": true, "cgst": true, "sgst": true,
+	"pct": true, "percent": true, "cod": true, "loyalty": true, "refund": true,
+	"reward": true, "value": true, "total": true,
+}
+
+// refineNumericType widens an inferred Int64 to Float64 for measure/amount-named fields,
+// so a field that is integer in the sample but fractional in other messages still parses.
+// Identifier fields (…_id) are always kept Int64.
+func refineNumericType(name, t string) string {
+	if t != "Int64" {
+		return t
+	}
+	lower := strings.ToLower(name)
+	if lower == "id" || strings.HasSuffix(lower, "_id") || strings.HasSuffix(lower, "_ids") {
+		return "Int64"
+	}
+	for _, tok := range strings.FieldsFunc(lower, func(r rune) bool { return r == '_' }) {
+		if amountTokens[tok] {
+			return "Float64"
+		}
+	}
+	return "Int64"
 }
 
 func isComplex(v any) bool {
@@ -170,8 +287,14 @@ func guessType(v any) (string, bool) {
 		return "Nullable(String)", true
 	case bool:
 		return "UInt8", false
+	case json.Number:
+		// Preserved original token: a decimal point or exponent means a real float.
+		if strings.ContainsAny(x.String(), ".eE") {
+			return "Float64", false
+		}
+		return "Int64", false
 	case float64:
-		// JSON unmarshal returns float64 for all numbers — try to detect ints.
+		// Fallback for any non-UseNumber path.
 		if x == float64(int64(x)) {
 			return "Int64", false
 		}
@@ -188,12 +311,32 @@ func guessType(v any) (string, bool) {
 	}
 }
 
+// parseDateTime recognises the common timestamp shapes seen in JSON/CDC payloads,
+// including ISO-8601 with or without a timezone and with or without a 'T' separator.
+// Anything with a fractional second maps to DateTime64(3); otherwise DateTime/Date.
 func parseDateTime(s string) (string, bool) {
-	if _, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return "DateTime64(3)", true
+	// Fractional-second forms → DateTime64(3). The guard keeps these from matching
+	// zero-fraction inputs (Go treats trailing-9s fractions as optional).
+	if strings.Contains(s, ".") {
+		for _, layout := range []string{
+			time.RFC3339Nano,                // 2026-05-10T10:20:53.000Z / +05:30
+			"2006-01-02T15:04:05.999999999", // ISO 'T', fractional, no zone
+			"2006-01-02 15:04:05.999999999", // space-separated, fractional
+		} {
+			if _, err := time.Parse(layout, s); err == nil {
+				return "DateTime64(3)", true
+			}
+		}
 	}
-	if _, err := time.Parse(time.RFC3339, s); err == nil {
-		return "DateTime", true
+	// Second precision → DateTime: RFC3339 (with zone), ISO 'T' no zone, space-separated.
+	for _, layout := range []string{
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+	} {
+		if _, err := time.Parse(layout, s); err == nil {
+			return "DateTime", true
+		}
 	}
 	if _, err := time.Parse("2006-01-02", s); err == nil {
 		return "Date", true
@@ -215,8 +358,8 @@ func widen(a, b string) string {
 
 // DDLPlan is the three CREATE statements that materialise a Kafka pipeline.
 type DDLPlan struct {
-	KafkaEngineSQL string `json:"kafka_engine_sql"`
-	TargetTableSQL string `json:"target_table_sql"`
+	KafkaEngineSQL      string `json:"kafka_engine_sql"`
+	TargetTableSQL      string `json:"target_table_sql"`
 	MaterializedViewSQL string `json:"materialized_view_sql"`
 	// Identifiers for follow-up calls (drop/recreate).
 	KafkaEngineTable string `json:"kafka_engine_table"`
@@ -238,13 +381,28 @@ type DDLInput struct {
 	JSONMode         bool            `json:"json_mode"`
 	OrderBy          string          `json:"order_by"`
 	EventTimeColumn  string          `json:"event_time_column"`
+	EventTimeDefault string          `json:"event_time_default"` // e.g. now64(3, 'Asia/Kolkata'); empty = no default
 	UseReplacing     bool            `json:"use_replacing"`
+	PartitionBy      string          `json:"partition_by"` // partition expression; empty = no partition (default)
 }
 
 // GeneratePlan emits the three CREATE statements.
-// For flat schemas, columns become real typed columns; for json_mode payloads,
-// only an `id` (if present) and a `raw` JSON column are emitted, following the
-// pattern in docs/clickhouse-semi-structured-data-reference.md.
+//
+// Schema rules (enforced here so the DDL is always type-valid regardless of what the
+// wizard sends):
+//   - Every column is Nullable by default. A column becomes NOT NULL only when it is the
+//     chosen primary key (ORDER BY) or the event_time column.
+//   - The event_time column is coerced to DateTime64(3) when it isn't already a date/time
+//     type (so a string/ISO timestamp becomes a real DateTime), carries an editable
+//     DEFAULT (now64(3, 'Asia/Kolkata') by default), and is synthesised when the topic
+//     doesn't carry it.
+//   - PARTITION BY is OFF by default. It is applied only when the caller supplies a
+//     partition expression (PartitionBy) — ClickHouse does not require partitioning.
+//   - ORDER BY defaults to the first source column when unset; pass "tuple()" for no key
+//     (every column then stays Nullable).
+//
+// For json_mode payloads a `raw` String column plus a DateTime64 `event_time` are
+// emitted, per docs/clickhouse-semi-structured-data-reference.md.
 func GeneratePlan(in DDLInput) DDLPlan {
 	keng := in.KafkaEngineDB
 	if keng == "" {
@@ -257,20 +415,39 @@ func GeneratePlan(in DDLInput) DDLPlan {
 	if in.ConsumerGroup == "" {
 		in.ConsumerGroup = "sangam_" + in.PipelineName
 	}
-	if in.OrderBy == "" {
-		if in.EventTimeColumn != "" {
-			in.OrderBy = in.EventTimeColumn
-		} else {
+	if in.JSONMode {
+		// The opaque-JSON layout always carries a synthetic DateTime64 event_time column.
+		in.EventTimeColumn = "event_time"
+	}
+	// ORDER BY defaults to the first key in the Kafka record.
+	if strings.TrimSpace(in.OrderBy) == "" {
+		switch {
+		case in.JSONMode:
+			in.OrderBy = quoteIdent("event_time")
+		case len(in.Schema) > 0:
+			in.OrderBy = quoteIdent(in.Schema[0].Name)
+		case in.EventTimeColumn != "":
+			in.OrderBy = quoteIdent(in.EventTimeColumn)
+		default:
 			in.OrderBy = "tuple()"
 		}
 	}
 
-	cols := columnsClause(in.Schema, in.JSONMode)
+	// Kafka engine tables forbid DEFAULT expressions (and carry only source columns), so
+	// they get a defaults-free, no-synthesis column list. The sink gets defaults + any
+	// synthesised event_time. When event_time is present in the source both lists share
+	// the same columns and order, so the MV's SELECT * lines up 1:1.
+	engineCols, _ := buildColumns(in, true)
+	sinkCols, eventTimeUsable := buildColumns(in, false)
 
 	kafkaTable := fmt.Sprintf("%s.%s", quoteIdent(keng), quoteIdent(in.PipelineName))
 	mvName := fmt.Sprintf("%s.%s", quoteIdent(mvdb), quoteIdent(in.PipelineName))
 	target := fmt.Sprintf("%s.%s", quoteIdent(in.TargetDatabase), quoteIdent(in.TargetTable))
 
+	// Engine settings are kept minimal: only what's required, plus best_effort datetime
+	// parsing so ISO timestamps with/without timezone (e.g. 2026-05-10T10:20:53.000Z or
+	// 2026-06-03T13:20:50.832) load into DateTime64. Consumer tuning (num_consumers,
+	// block size, skip_broken_messages) is left at ClickHouse defaults.
 	kafkaEngineSQL := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s\n(\n%s\n)\n"+
 			"ENGINE = Kafka\n"+
@@ -279,23 +456,31 @@ func GeneratePlan(in DDLInput) DDLPlan {
 			"  kafka_topic_list = '%s',\n"+
 			"  kafka_group_name = '%s',\n"+
 			"  kafka_format = 'JSONEachRow',\n"+
-			"  kafka_max_block_size = 1048576,\n"+
-			"  kafka_skip_broken_messages = 1,\n"+
-			"  kafka_num_consumers = 1",
-		kafkaTable, cols, escapeSingle(in.Bootstrap), escapeSingle(in.Topic), escapeSingle(in.ConsumerGroup),
+			"  date_time_input_format = 'best_effort'",
+		kafkaTable, engineCols, escapeSingle(in.Bootstrap), escapeSingle(in.Topic), escapeSingle(in.ConsumerGroup),
 	)
 
 	engine := "MergeTree"
-	if in.UseReplacing && in.EventTimeColumn != "" {
-		engine = fmt.Sprintf("ReplacingMergeTree(%s)", quoteIdent(in.EventTimeColumn))
+	if in.UseReplacing {
+		if eventTimeUsable {
+			engine = fmt.Sprintf("ReplacingMergeTree(%s)", quoteIdent(in.EventTimeColumn))
+		} else {
+			// No usable version column — RMT still dedups on ORDER BY (last inserted wins).
+			engine = "ReplacingMergeTree"
+		}
 	}
+	// Partitioning is optional and off by default — applied only when the caller asks.
 	partition := ""
-	if in.EventTimeColumn != "" {
-		partition = fmt.Sprintf("\nPARTITION BY toYYYYMM(%s)", quoteIdent(in.EventTimeColumn))
+	if pb := strings.TrimSpace(in.PartitionBy); pb != "" {
+		partition = "\nPARTITION BY " + pb
+	}
+	orderByClause := in.OrderBy
+	if isBareIdent(orderByClause) {
+		orderByClause = quoteIdent(orderByClause) // quote a single column; pass tuples/exprs through
 	}
 	targetSQL := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s\n(\n%s\n)\nENGINE = %s%s\nORDER BY %s",
-		target, cols, engine, partition, in.OrderBy,
+		target, sinkCols, engine, partition, orderByClause,
 	)
 
 	mvSQL := fmt.Sprintf(
@@ -313,23 +498,113 @@ func GeneratePlan(in DDLInput) DDLPlan {
 	}
 }
 
-func columnsClause(schema []InferredField, jsonMode bool) string {
-	if jsonMode {
-		// Per the reference doc: native JSON type with the raw payload, plus a
-		// known event_time when present. We let the column header survive merges
-		// by sticking with a Map(String, String) fallback for older clusters; the
-		// UI suggests upgrading to the native JSON column type when available.
-		return "  `raw` String,\n  `event_time` DateTime64(3) DEFAULT now64(3)"
+// buildColumns renders the shared column list used by both the Kafka engine table and
+// the sink, applying the nullability and event_time rules. It returns the column DDL and
+// whether the event_time column is usable as a DateTime version/partition key.
+// buildColumns renders the column list for either the Kafka engine table (forEngine=true)
+// or the sink (forEngine=false). The engine table omits DEFAULT expressions (ClickHouse
+// rejects them on ENGINE = Kafka) and is not given a synthesised event_time, so it carries
+// only real source columns. The sink carries the editable event_time DEFAULT and any
+// synthesised event_time. It returns the column DDL and whether event_time is usable as a
+// DateTime version key.
+func buildColumns(in DDLInput, forEngine bool) (string, bool) {
+	etDefault := strings.TrimSpace(in.EventTimeDefault)
+	defaultClause := func() string {
+		if forEngine || etDefault == "" {
+			return ""
+		}
+		return " DEFAULT " + etDefault
 	}
-	lines := make([]string, 0, len(schema))
-	for _, f := range schema {
-		t := f.Type
-		if f.Nullable && !strings.HasPrefix(t, "Nullable(") {
-			t = "Nullable(" + t + ")"
+	if in.JSONMode {
+		return "  `raw` String,\n  `event_time` DateTime64(3)" + defaultClause(), true
+	}
+
+	nonNull := orderByColumns(in.OrderBy)
+	if in.EventTimeColumn != "" {
+		nonNull[in.EventTimeColumn] = true
+	}
+
+	lines := make([]string, 0, len(in.Schema)+1)
+	eventTimePresent := false
+	eventTimeUsable := false
+	for _, f := range in.Schema {
+		base := stripNullable(f.Type)
+		if base == "" {
+			base = "String"
+		}
+		var t string
+		switch {
+		case in.EventTimeColumn != "" && f.Name == in.EventTimeColumn:
+			eventTimePresent = true
+			if !isDateTimeType(base) {
+				base = "DateTime64(3)" // coerce a string/ISO timestamp into a real DateTime
+			}
+			t = base + defaultClause()
+			eventTimeUsable = true
+		case nonNull[f.Name]:
+			t = base // primary-key column — keep its type, NOT NULL
+		default:
+			t = "Nullable(" + base + ")" // every non-key column is Nullable by default
 		}
 		lines = append(lines, fmt.Sprintf("  %s %s", quoteIdent(f.Name), t))
 	}
-	return strings.Join(lines, ",\n")
+	// A chosen-but-missing event_time is synthesised on the sink only (the engine carries
+	// only source columns; the sink's DEFAULT fills the column).
+	if !forEngine && in.EventTimeColumn != "" && !eventTimePresent {
+		def := etDefault
+		if def == "" {
+			def = "now64(3, 'Asia/Kolkata')"
+		}
+		lines = append(lines, fmt.Sprintf("  %s DateTime64(3) DEFAULT %s", quoteIdent(in.EventTimeColumn), def))
+		eventTimeUsable = true
+	}
+	return strings.Join(lines, ",\n"), eventTimeUsable
+}
+
+// orderByColumns extracts plain column names from an ORDER BY clause (ignoring
+// expressions and tuple()), so the sort-key columns can be marked NOT NULL.
+func orderByColumns(orderBy string) map[string]bool {
+	out := map[string]bool{}
+	for _, part := range strings.Split(orderBy, ",") {
+		p := strings.Trim(strings.TrimSpace(part), "`")
+		if p == "" || strings.ContainsAny(p, "()") {
+			continue
+		}
+		out[p] = true
+	}
+	return out
+}
+
+// stripNullable returns the inner type of Nullable(T), else t unchanged.
+func stripNullable(t string) string {
+	t = strings.TrimSpace(t)
+	if strings.HasPrefix(t, "Nullable(") && strings.HasSuffix(t, ")") {
+		return strings.TrimSpace(t[len("Nullable(") : len(t)-1])
+	}
+	return t
+}
+
+// isDateTimeType reports whether a (non-Nullable) type is a date/time type usable as a
+// ReplacingMergeTree version column and a toYYYYMM partition argument.
+func isDateTimeType(t string) bool {
+	return strings.HasPrefix(t, "Date") // Date, Date32, DateTime, DateTime64(...)
+}
+
+// isBareIdent reports whether s is a single unquoted SQL identifier (so it can be safely
+// backtick-quoted). Tuples, expressions, and already-quoted/multi-column clauses are not.
+func isBareIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'):
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func quoteIdent(s string) string {

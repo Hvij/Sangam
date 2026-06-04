@@ -17,8 +17,9 @@ import (
 	"github.com/sangam/sangam/backend/internal/auth"
 	"github.com/sangam/sangam/backend/internal/ch"
 	"github.com/sangam/sangam/backend/internal/config"
-	"github.com/sangam/sangam/backend/internal/store"
 	migratepkg "github.com/sangam/sangam/backend/internal/migrate"
+	"github.com/sangam/sangam/backend/internal/store"
+	"github.com/sangam/sangam/backend/internal/ws"
 )
 
 func TestLoginFlow(t *testing.T) {
@@ -47,7 +48,7 @@ func TestLoginFlow(t *testing.T) {
 	db := store.NewDB(pool)
 	chMgr := ch.NewManager(encKey)
 
-	handler := api.NewRouter(db, chMgr, config.Config{CORSOrigins: []string{"http://localhost:5173"}})
+	handler := api.NewRouter(db, chMgr, config.Config{CORSOrigins: []string{"http://localhost:5173"}}, ws.NewHub(), nil)
 
 	body, _ := json.Marshal(map[string]string{
 		"email":    "integration@test.local",

@@ -7,7 +7,8 @@ services:
       # Postgres 18+ images expect the mount at /var/lib/postgresql (not .../data).
       - ./data/postgres:/var/lib/postgresql
     ports:
-      - "5432:5432"
+      # Host port overridable via .env to avoid local conflicts; container stays 5432.
+      - "${SANGAM_POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -26,7 +27,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "8080:8080"
+      # Host 8000 (8080 is taken by kafka-ui locally); container stays 8080. Override via .env.
+      - "${SANGAM_BACKEND_PORT:-8000}:8080"
 
   web:
     build:
@@ -35,4 +37,5 @@ services:
     depends_on:
       - backend
     ports:
-      - "3000:80"
+      # Open the app at http://localhost:${SANGAM_WEB_PORT:-3000}. Override via .env.
+      - "${SANGAM_WEB_PORT:-3000}:80"

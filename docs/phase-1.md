@@ -1,8 +1,13 @@
 # Sangam Phase 1 — Requirements
 
-This document defines the **complete scope of Phase 1**. Anything not in this doc is explicitly *not* in Phase 1. See [`roadmap.md`](roadmap.md) for what comes later.
+This document defines the **complete scope of Phase 1**. Anything not in this doc is explicitly *not* in Phase 1. See [`roadmap.md`](roadmap.md) for what comes later, and [`architecture.md`](architecture.md) for the *how*.
 
-Phase 1 = the smallest useful tool: a logged-in team can connect to a standalone ClickHouse, see what's in it, manage materialized views, run SQL workflows on a schedule, ingest from Kafka and S3, get optimization suggestions, and have an audit trail.
+Phase 1 = the smallest useful tool: a logged-in team can connect to **one or more ClickHouse targets** (standalone, replicated, or ClickHouse Cloud), see what's in each, manage materialized views, run SQL workflows on a schedule, ingest from Kafka and S3, get optimization suggestions, and have an audit trail.
+
+Three architectural shifts (per the 2026-05-26 review — see [`decisions/`](decisions/)):
+- **Multi-cluster from day one**: every domain entity carries `cluster_id`. The UI surfaces a global cluster picker. The hardcoded `default` cluster from earlier drafts is gone. See [`decisions/0003-multi-cluster-first-class.md`](decisions/0003-multi-cluster-first-class.md).
+- **Workflows run on Temporal**: `internal/workflow` is a YAML parser + Temporal workflow/activity definitions, not a bespoke DAG engine. See [`decisions/0002-embed-temporal.md`](decisions/0002-embed-temporal.md) and [`workflows-dsl.md`](workflows-dsl.md).
+- **Capability-driven ClickHouse calls**: cluster registration runs a capability probe (versions, ON CLUSTER, refresh MV, kill query, etc.); generated DDL branches on capability flags, never on `flavor`. See [`clickhouse-capability-matrix.md`](clickhouse-capability-matrix.md).
 
 Estimated duration: **8 weeks** of focused work with Claude Code assistance.
 
@@ -12,13 +17,13 @@ Estimated duration: **8 weeks** of focused work with Claude Code assistance.
 
 | Milestone | Duration | What's working at end |
 |---|---|---|
-| **M1: Foundations** | Week 1 | Compose runs, admin login from `.env`, ClickHouse connection saved, schema introspection visible. |
-| **M2: MV manager** | Week 2 | Live MV reads from system.tables, lag detection, manual backfill, dependency graph rendered. |
-| **M3: Workflow engine (core)** | Weeks 3–4 | YAML → DAG → execute on cron, retry, parallel, live logs. |
-| **M4: Workflow engine (advanced)** | Week 5 | Conditional steps, failure callbacks, sensor steps, HTTP/webhook steps. |
-| **M5: Kafka ingestion** | Week 6 | Sample → predict → create Kafka engine + MV + sink. Schema drift detection. DLQ. |
-| **M6: S3 ingestion** | Week 7 | Path-pattern based polling, 3 upsert modes, format detection. |
-| **M7: Optimizer + polish** | Week 8 | Optimizer scans + one-click apply, query introspection, audit log UI, error states polished. |
+| **M1: Foundations + cluster registry** | Week 1 | Compose runs (4 services: Postgres + Temporal + backend + web). Admin login from `.env`. **Register N ClickHouse clusters** with flavor selection (standalone/replicated/cloud). Capability probe runs at registration. Cluster picker in top-bar. Schema introspection per cluster. |
+| **M2: MV manager** | Week 2 | Live MV reads from `system.tables` (per cluster), lag detection, manual backfill (as Temporal child workflow), dependency graph rendered. |
+| **M3: Workflow engine (core)** | Weeks 3–4 | YAML → Temporal compiler. `SangamWorkflow` + SQL/sensor/HTTP/webhook activities registered. Per-cluster task queues. Temporal Schedules for cron. Manual triggers. Live log streaming. |
+| **M4: Workflow engine (advanced)** | Week 5 | Conditional steps via `when` DSL, failure callbacks, sensor activities, HTTP/webhook activities. Cancellation propagates Temporal cancellation → `KillQueryActivity`. |
+| **M5: Kafka ingestion** | Week 6 | Sample → predict → create Kafka engine + MV + sink. Drift detection (River job). DLQ. Pipelines scoped per cluster. |
+| **M6: S3 ingestion** | Week 7 | Path-pattern based polling (River job), 3 upsert modes, format detection. Scoped per cluster. |
+| **M7: Optimizer + polish** | Week 8 | Optimizer scans (River job) + one-click apply, query introspection, audit log UI, error states polished. Sangam-self Prometheus metrics live. Grafana dashboard JSON shipped. |
 
 If timeline slips, scope cut order:
 1. Drop **EXPLAIN runner UI** → keep API endpoint, defer UI.
@@ -29,49 +34,61 @@ Do NOT cut: auth, MV manager, workflow engine, Kafka ingestion, optimizer, audit
 
 ---
 
-## 2. M1 — Foundations (Week 1)
+## 2. M1 — Foundations + cluster registry (Week 1)
 
 ### 2.1 User stories
-- As an admin, I can clone the repo, set `.env` values (`SANGAM_ADMIN_EMAIL`, `SANGAM_ADMIN_PASSWORD`, `SANGAM_DB_URL`, `SANGAM_ENCRYPTION_KEY`), run `docker compose up`, and log in to `http://localhost:3000` with the env-configured credentials.
+- As an admin, I can clone the repo, set `.env` values (`SANGAM_BOOTSTRAP_ADMIN_EMAIL`, `SANGAM_BOOTSTRAP_ADMIN_PASSWORD`, `SANGAM_DB_URL`, `SANGAM_ENCRYPTION_KEY`, `SANGAM_TEMPORAL_ADDR`), run `docker compose up`, and log in to `http://localhost:3000` with the env-configured credentials.
 - As an admin, I can change my password by editing `.env` and restarting the backend.
-- As an admin, I can add the team's ClickHouse connection (host, port, username, password) and verify it's reachable.
-- As any user, I can browse a list of databases and tables in ClickHouse and see their schemas.
+- As an admin, I can **register one or more ClickHouse clusters**, picking the flavor (standalone / replicated / cloud) and entering connection details. The capability probe runs immediately and shows me what features are/aren't available on this cluster.
+- As any user, I can switch between registered clusters via the top-bar cluster picker; every page (Tables, MVs, Workflows, Pipelines, Optimizer) scopes to the selected cluster.
+- As any user, I can browse a list of databases and tables in the active ClickHouse cluster and see their schemas.
 - As any user, I can see basic table metadata: row count, disk size, engine, ORDER BY, partition key, TTL.
 
 ### 2.2 Backend deliverables
-- `cmd/server` boots: loads config (Viper), validates `.env` (admin credentials present), connects Postgres, runs migrations, starts chi router, registers River workers, listens on `:8080`.
+- `cmd/server` boots: loads config (Viper), validates `.env` (admin credentials present, Temporal address present), connects Postgres, runs migrations, starts chi router, starts the Temporal Worker (`internal/temporalw`), registers River workers, listens on `:8080`.
 - `internal/auth`:
   - Two-path login: admin (env-based, constant-time compare) + user (DB-based, Argon2id).
+  - `Provider` interface with `envAdmin` and `localDB` implementations (OIDC implementation deferred to Phase 2).
   - Session creation/validation middleware. Admin sessions have `is_admin_session=true`.
   - `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`.
   - Failed-login throttling.
-- `internal/store`: sqlc setup. Tables: `users`, `sessions`, `api_tokens`, `clickhouse_clusters`, `audit_log`. Migrations 0001–0005.
-- `internal/ch`: ClickHouse `Client` interface with `ListDatabases()`, `ListTables(database)`, `GetTable(database, table) → TableDetail`, `Ping()`. Connection pool wiring. Encrypted credential storage.
-- `internal/api`: handlers for auth + cluster endpoints. RBAC middleware.
+- `internal/clusters`:
+  - CRUD on `clickhouse_clusters` with encrypted credentials.
+  - **Capability probe runner** — invoked at registration and on `ClusterCapabilityReprobeJob` (River, 24h). Writes to `cluster_capabilities`.
+  - Sandbox-user provisioning helper (creates a restricted ClickHouse user if the admin opts in at registration).
+  - `GET /api/v1/clusters`, `POST /api/v1/clusters`, `GET /api/v1/clusters/:id`, `PATCH /api/v1/clusters/:id`, `DELETE /api/v1/clusters/:id`, `POST /api/v1/clusters/:id/test`, `POST /api/v1/clusters/:id/reprobe`.
+- `internal/store`: sqlc setup. Tables: `users`, `sessions`, `api_tokens`, `clickhouse_clusters`, `cluster_capabilities`, `audit_log`. Migrations 0001–0005.
+- `internal/ch`: ClickHouse `Client` interface keyed on `cluster_id`. Per-cluster pool registry (system + sandbox). `ListDatabases(ctx, clusterID)`, `ListTables(ctx, clusterID, database)`, `GetTable(ctx, clusterID, database, table) → TableDetail`, `Ping(ctx, clusterID)`. Query-id tagging.
+- `internal/temporalw`: Worker bootstrap, namespace registration, task-queue setup. Registers `SangamWorkflow` and core activities (no-op activity bodies in M1 — populated in M3).
+- `internal/api`: handlers for auth + cluster + table endpoints. RBAC middleware. Cluster-scoping middleware that extracts active `cluster_id` from request (header or session) and validates the caller has access.
 - `internal/audit`: middleware that records every state-changing call. For admin actions, `actor_email` populated from env.
 
 ### 2.3 Frontend deliverables
-- App shell: sidebar (Tables, MVs, Workflows, Pipelines, Queries, Optimizer, Audit, Settings), top bar with user menu + cluster status badge.
+- App shell: sidebar (Tables, MVs, Workflows, Pipelines, Queries, Optimizer, Audit, Settings), top bar with user menu + **cluster picker** + cluster status badge.
 - Login page with email/password form.
-- Settings → ClickHouse Connection page.
-- Tables list page: searchable, sortable, "show system tables" toggle.
+- Settings → Clusters page (admin only): list, add, edit, delete clusters. Add-cluster wizard with flavor selection, connection form, "Test" button, and a capability-probe results screen showing which features are/aren't available on this cluster.
+- Tables list page: searchable, sortable, "show system tables" toggle. Scoped to active cluster.
 - Table detail page: columns, parts, DDL, recent queries.
 
 ### 2.4 Acceptance criteria
-- [ ] `docker compose up` from a clean clone with valid `.env` produces a working stack on `http://localhost:3000` within 60 seconds.
+- [ ] `docker compose up` from a clean clone with valid `.env` produces a working stack on `http://localhost:3000` within 90 seconds (Postgres + Temporal + backend + web; Temporal first-run takes the longest).
 - [ ] Logging in with the admin email + password from `.env` succeeds; logging in with any other email fails (no DB users yet).
-- [ ] Changing `SANGAM_ADMIN_PASSWORD` and restarting requires the new password on next login; the old password is rejected.
-- [ ] Saving a valid ClickHouse connection shows "Connected — version 25.3.x" within 5 seconds.
+- [ ] Changing `SANGAM_BOOTSTRAP_ADMIN_PASSWORD` and restarting requires the new password on next login; the old password is rejected.
+- [ ] Registering a valid ClickHouse cluster shows "Connected — version 25.3.x" within 5 seconds, plus a capability matrix table (10 capabilities listed with detected values).
+- [ ] Registering a cluster with the wrong flavor (e.g. `flavor=replicated` against a single-node) succeeds but capability probe correctly reports `on_cluster_supported=false` and `keeper_visible=false`; UI surfaces this honestly without claiming features that don't work.
+- [ ] Registering a ClickHouse Cloud cluster works end to end: `is_cloud=true`, `kill_query_privilege=false`, `s3_function_allowed=true`.
+- [ ] At least two clusters can be registered. Switching between them via the top-bar picker changes the Tables list to that cluster's tables.
 - [ ] Saving an invalid connection shows a clear error and does NOT persist.
 - [ ] Tables list loads in <2s for a 100-table ClickHouse.
-- [ ] Every state-changing API call appears in the audit log with correct actor (admin email from env, or user email from DB).
+- [ ] Every state-changing API call appears in the audit log with correct actor (admin email from env, or user email from DB) **and** `cluster_id` where applicable.
 - [ ] Failed login attempts (admin or user) are throttled after 5/15min.
-- [ ] All Sangam-issued ClickHouse queries are tagged with `sangam:` query_id and discoverable in `system.query_log`.
+- [ ] All Sangam-issued ClickHouse queries are tagged with `sangam:<cluster_id>:...` query_id and discoverable in `system.query_log`.
+- [ ] Temporal worker registers `SangamWorkflow` at boot and the `/readyz` endpoint reports `temporal: ok` only when the worker is polling.
 
 ### 2.5 Out of scope for M1
 - User management UI (admins add users via UI in M7).
-- Cluster editing (only one cluster, can be replaced via re-save).
-- Multi-cluster support.
+- Workflow execution (M3) — Temporal worker registers workflows in M1 but doesn't accept user-authored YAML yet.
+- OIDC / SSO (Phase 2).
 
 ---
 
@@ -129,14 +146,14 @@ Do NOT cut: auth, MV manager, workflow engine, Kafka ingestion, optimizer, audit
 
 ### 4.2 Backend deliverables
 - `internal/workflow/`:
-  - `Parser.Parse(yaml) → DAG` — validates YAML, builds graph, checks for cycles.
-  - `Scheduler` — listens to cron events, enqueues root steps.
-  - `Executor` — runs in River workers. Maintains run state, fans out parallel steps, gates on dependencies.
-  - `StepRunner` — executes individual step (SQL only for M3).
-- `internal/jobs/workflow_step_worker.go`.
-- `internal/ws/run_logs_hub.go` — WebSocket hub.
-- Migrations 0009–0011: `workflows`, `workflow_runs`, `workflow_step_runs`, `workflow_step_logs`.
-- Cron parser: `github.com/robfig/cron/v3`.
+  - `Parser.Parse(yaml) → Plan` — validates YAML against JSON schema, checks DAG for cycles, resolves `when` predicates, returns a `Plan` (a serialisable struct passed as workflow input to Temporal).
+  - `SangamWorkflow(ctx workflow.Context, plan Plan) error` — Temporal workflow function. Walks the DAG, dispatches activities, gates on parent futures, evaluates `when`, runs `on_failure` callback on any failure.
+  - Activity implementations: `SQLActivity`, `SensorActivity`, `HTTPActivity`, `WebhookActivity`, `KillQueryActivity`, `LogActivity`.
+  - `ScheduleManager` — manages Temporal Schedules for workflows with `cron_schedule` set. Create/update/delete Schedules in sync with `workflows` rows.
+- `internal/temporalw/` — Worker bootstrap (already in place from M1) extended to register the new workflow + activities. Per-cluster task queues.
+- `internal/ws/run_logs_hub.go` — WebSocket hub. `LogActivity` writes to both Postgres and the hub.
+- Migrations: `workflows`, `workflow_runs`, `workflow_step_runs`, `workflow_step_logs` (with monthly partitions, 90-day retention). `workflows.temporal_schedule_id` and `workflow_runs.temporal_workflow_id`/`temporal_run_id`.
+- **No cron parser library needed in Sangam** — Temporal Schedules accept cron expressions directly.
 
 ### 4.3 Frontend deliverables
 - Workflows list page.
@@ -145,15 +162,17 @@ Do NOT cut: auth, MV manager, workflow engine, Kafka ingestion, optimizer, audit
 - "New Workflow" page with templates.
 
 ### 4.4 Acceptance criteria
-- [ ] A 10-step workflow with 3 parallel branches completes correctly.
-- [ ] Failed step retries up to configured max with exponential backoff.
-- [ ] Cancelling a running step issues `KILL QUERY` within 2 seconds.
+- [ ] A 10-step workflow with 3 parallel branches completes correctly (Temporal history visible in Temporal Web shows the parallel activity dispatch).
+- [ ] Failed activity retries up to configured `max_attempts` with exponential backoff per the YAML `retry` block (Temporal `RetryPolicy`).
+- [ ] Cancelling a running workflow propagates cancellation to the active activity within 2 seconds; `KillQueryActivity` runs and the underlying ClickHouse query is terminated.
+- [ ] Killing the backend mid-workflow and restarting resumes the workflow from the activity boundary (Temporal replay-safety verified).
 - [ ] Live log streaming works for 5+ concurrent observers.
-- [ ] Run logs persisted in Postgres, viewable after WS disconnects.
+- [ ] Run logs persisted in Postgres (via `LogActivity`), viewable after WS disconnects.
 - [ ] YAML syntax error prevents save with clear error pointing to line.
 - [ ] Cycle in `depends_on` prevents save.
-- [ ] Cron in `Asia/Kolkata` triggers correctly in IST.
-- [ ] `concurrency: 1` serializes manual runs.
+- [ ] Cron in `Asia/Kolkata` triggers correctly in IST (Temporal Schedule respects the `timezone` field).
+- [ ] `concurrency: 1` serializes manual runs (via Temporal `WorkflowIDReusePolicy`).
+- [ ] Two workflows targeting two different clusters run concurrently without starving each other (per-cluster task queues).
 
 ---
 
@@ -360,16 +379,18 @@ Do NOT cut: auth, MV manager, workflow engine, Kafka ingestion, optimizer, audit
 - ❌ Multi-SQL DBT-style modeling (Phase 1.5).
 - ❌ Memory + parts live dashboard (Phase 1.5).
 - ❌ EXPLAIN dedicated UI (Phase 1.5; API endpoint shipped in M7).
-- ❌ Multi-cluster support (Phase 4).
-- ❌ Cluster mode (replicas, distributed tables) (Phase 4).
+- ❌ Cluster-mode introspection (ON CLUSTER orchestration UX, replication queue dashboards, Keeper status) (Phase 4) — note: registering a *replicated* cluster works in Phase 1 because Sangam reads capability flags; but rich cluster-mode UX is later.
+- ❌ Per-cluster RBAC scoping (admin/engineer/viewer scoped to a subset of clusters) (Phase 4) — Phase 1 RBAC is install-wide.
+- ❌ OIDC / SSO (Phase 2 — `Provider` interface seam ships in M1).
 - ❌ Refreshable MV management UI beyond basic create (Phase 3).
 - ❌ Data catalog (Phase 3).
 - ❌ Cross-MV column lineage (Phase 3, where Lineage Platform merges in).
 - ❌ Python step type (Phase 3).
 - ❌ Custom alert rules with email/Slack delivery (Phase 3).
 - ❌ AI / MCP / Skills integration (Phase 5).
-- ❌ Plugin/connector SDK (Phase 4+).
+- ❌ Plugin/connector SDK (never — see [`decisions/0005-no-saas-no-multi-region.md`](decisions/0005-no-saas-no-multi-region.md)).
 - ❌ Mobile responsiveness (never).
+- ❌ Multi-region / cell-based topology / horizontal Sangam scaling (never for this product — see [`decisions/0005`](decisions/0005-no-saas-no-multi-region.md)).
 
 ---
 
@@ -446,3 +467,4 @@ Intentionally undefined. After 2 weeks of production use, fix what's actually an
 
 `[2026-05-18]` Initial Phase 1 spec.
 `[2026-05-19]` Kafka ingestion (M5) and S3 ingestion (M6) added to Phase 1 (was Phase 2). Phase 1 duration extended from 6 to 8 weeks. Optimizer + polish moved to M7. Multi-SQL DBT-style modeling formally added to Phase 1.5. Memory/parts dashboard kept in Phase 1.5. Auto-kill runaway queries REMOVED from scope entirely (not Phase 1, not Phase 1.5 — user feedback was that it's not required).
+`[2026-05-26]` Three foundational changes per Principal architecture review: (1) **Multi-cluster from day one** — M1 now ships the cluster registry, capability probe, and cluster picker. The hardcoded `default` cluster is gone. (2) **Workflow engine runs on Temporal** — M3/M4 deliverables are a YAML→Temporal compiler + activity implementations, not a bespoke River-driven DAG executor. Docker Compose grows to 4 services. (3) **Capability-driven ClickHouse calls** — DDL generation branches on `cluster_capabilities` rows, not on `flavor`. Replicated and ClickHouse Cloud targets are supported in M1 (introspection only) and progressively across M2–M7. Per-cluster RBAC scoping deferred to Phase 4. OIDC seam ships in M1 (interface only, no impl).

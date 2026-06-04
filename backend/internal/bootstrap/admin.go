@@ -4,52 +4,26 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/sangam/sangam/backend/internal/auth"
 	"github.com/sangam/sangam/backend/internal/config"
 	"github.com/sangam/sangam/backend/internal/store"
-	"github.com/sangam/sangam/backend/internal/ulid"
 )
 
-// syncDefaultAdmin ensures the bootstrap admin from .env exists and matches env credentials.
-func syncDefaultAdmin(ctx context.Context, cfg config.Config, db *store.DB) error {
-	email := cfg.BootstrapEmail
-	password := cfg.BootstrapPassword
-	if email == "" || password == "" {
+// checkAdminIdentity validates the env-only admin identity (CLAUDE.md §2.1). The admin
+// is never written to Postgres — not even as a hash. This logs the configured state and
+// warns if a database user shadows the reserved admin email. Such a row can never be
+// used to log in (LocalDBProvider refuses the reserved email), so we warn rather than
+// delete user data on startup.
+func checkAdminIdentity(ctx context.Context, cfg config.Config, db *store.DB) error {
+	if cfg.BootstrapEmail == "" || cfg.BootstrapPassword == "" {
+		slog.Warn("admin login disabled: set SANGAM_BOOTSTRAP_ADMIN_EMAIL and SANGAM_BOOTSTRAP_ADMIN_PASSWORD")
 		return nil
 	}
-
-	hash, err := auth.HashPassword(password)
-	if err != nil {
+	if _, err := db.GetUserByEmail(ctx, cfg.BootstrapEmail); err == nil {
+		slog.Warn("a database user shadows the env-admin email; it cannot be used to log in and should be removed",
+			"email", cfg.BootstrapEmail)
+	} else if !store.IsNotFound(err) {
 		return err
 	}
-
-	u, err := db.GetUserByEmail(ctx, email)
-	if err == nil {
-		if err := db.SyncBootstrapUser(ctx, u.ID, hash); err != nil {
-			return err
-		}
-		slog.Info("default admin synced from env", "email", email)
-		return nil
-	}
-	if !store.IsNotFound(err) {
-		return err
-	}
-
-	n, err := db.CountUsers(ctx)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return nil
-	}
-
-	newUser := store.User{
-		ID: ulid.New(), Email: email, PasswordHash: hash,
-		Name: "Admin", Role: "admin", MustChangePassword: false,
-	}
-	if err := db.CreateUser(ctx, newUser); err != nil {
-		return err
-	}
-	slog.Info("default admin created from env", "email", email)
+	slog.Info("env-admin login enabled", "email", cfg.BootstrapEmail)
 	return nil
 }

@@ -13,13 +13,15 @@ const (
 	userKey
 )
 
-// UserContext holds authenticated user info.
+// UserContext holds authenticated user info. IsAdminSession is true for the env-only
+// admin, which has no users row (ID is the zero value).
 type UserContext struct {
 	ID                 ulid.ID
 	Email              string
 	Name               string
 	Role               string
 	MustChangePassword bool
+	IsAdminSession     bool
 }
 
 // WithRequestID attaches a request ID to context.

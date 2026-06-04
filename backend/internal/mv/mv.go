@@ -33,10 +33,10 @@ type MV struct {
 
 // Health is the latest health observation for an MV.
 type Health struct {
-	Status     string     `json:"status"`
-	LagSeconds *int64     `json:"lag_seconds,omitempty"`
-	CheckedAt  time.Time  `json:"checked_at"`
-	Error      string     `json:"error,omitempty"`
+	Status     string    `json:"status"`
+	LagSeconds *int64    `json:"lag_seconds,omitempty"`
+	CheckedAt  time.Time `json:"checked_at"`
+	Error      string    `json:"error,omitempty"`
 }
 
 // LineageEdge is one source → target relationship.
@@ -162,7 +162,17 @@ func RunHealthSweep(ctx context.Context, deps jobs.Deps) error {
 	if client == nil {
 		return nil
 	}
-	cluster, err := deps.DB.GetClusterByName(ctx, "default")
+	// Resolve the active cluster the same way bootstrap and the API edge do: prefer the
+	// is_default row, fall back to one literally named "default". No cluster configured
+	// yet is a no-op, not an error — otherwise the periodic sweep logs pgx.ErrNoRows
+	// ("no rows in result set") every 60s.
+	cluster, err := deps.DB.GetDefaultCluster(ctx)
+	if store.IsNotFound(err) {
+		cluster, err = deps.DB.GetClusterByName(ctx, "default")
+	}
+	if store.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

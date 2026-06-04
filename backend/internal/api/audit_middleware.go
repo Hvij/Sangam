@@ -29,12 +29,17 @@ func AuditMiddleware(db *store.DB) func(http.Handler) http.Handler {
 			}
 			var actorID *ulid.ID
 			actorKind := "system"
+			actorEmail := ""
 			if u, ok := UserFromContext(r.Context()); ok {
 				actorKind = "user"
-				id := u.ID
-				actorID = &id
+				actorEmail = u.Email
+				// The env-admin has no users row, so leave actor_user_id null.
+				if !u.IsAdminSession {
+					id := u.ID
+					actorID = &id
+				}
 			}
-			_ = db.InsertAuditLog(r.Context(), ulid.New(), actorID, actorKind,
+			_ = db.InsertAuditLog(r.Context(), ulid.New(), actorID, actorKind, actorEmail,
 				a.Action, a.ResourceKind, a.ResourceID,
 				RequestIDFromContext(r.Context()), r.RemoteAddr, r.UserAgent(),
 				a.Before, a.After)

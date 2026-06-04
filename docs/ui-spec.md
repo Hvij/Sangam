@@ -116,7 +116,7 @@ Pattern: alternating diamonds and dots, `--border-default` at 30% opacity.
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │  Top bar (h=56px)                                                    │
-│  [Sangam wordmark]   [cluster: default ●]      [⌘K] [user ▾]         │
+│  [Sangam wordmark]  [cluster: prod ▾ ●]  [search]  [⌘K]  [user ▾]    │
 ├──────────┬───────────────────────────────────────────────────────────┤
 │ Sidebar  │                                                           │
 │ (w=224)  │  Main content area                                        │
@@ -127,6 +127,34 @@ Pattern: alternating diamonds and dots, `--border-default` at 30% opacity.
 - Minimum supported viewport: **1280×800**. Optimised for 1440×900+.
 - Sidebar fixed-width, never collapses.
 - Top bar sticky, content scrolls.
+
+### 2.1.1 Cluster picker (top-bar)
+
+Sangam manages **1..N ClickHouse targets** from a single install (see [`architecture.md`](architecture.md) §6). The cluster picker is the global scope control — every list, dashboard, and detail page is filtered to the active cluster.
+
+```
+┌─────────────────────────────────┐
+│ [cluster: prod ▾ ●]             │
+└─────────────────────────────────┘
+       │ (click)
+       ▼
+┌────────────────────────────────────────────────┐
+│  Switch cluster                                │
+│  ┌──────────────────────────────────────────┐  │
+│  │ ● prod          25.3.2 · replicated      │  │
+│  │ ● staging       25.3.2 · standalone      │  │
+│  │ ◐ analytics     25.4.1 · cloud           │  │
+│  │ ✕ prod-eu       unreachable              │  │
+│  └──────────────────────────────────────────┘  │
+│  [+ Register cluster]   (admin only)           │
+└────────────────────────────────────────────────┘
+```
+
+- Status dot: ● connected, ◐ degraded (capability probe stale or some pools failing), ✕ unreachable.
+- Subtitle shows ClickHouse `version` and `flavor`.
+- Active cluster persisted in the session (server-side). Switching causes a single page reload to reset query caches; TanStack Query keys include `cluster_id` so two clusters' data never mix in cache.
+- Selected cluster is part of every API call (header `X-Sangam-Cluster: <ulid>`) and every WebSocket subscription path (`/ws/<channel>/<cluster_id>/<resource_id>`).
+- Keyboard shortcut: `g c` opens the picker.
 
 ### 2.2 Sidebar nav order (Phase 1)
 
@@ -452,9 +480,59 @@ Tabs:
 
 ### 4.10 Settings
 
-#### ClickHouse connection (`/settings/clickhouse`) — admin only
-- Form with host/port/database/username/password/secure.
-- Test connection button.
+#### Clusters (`/settings/clusters`) — admin only
+DataTable of registered ClickHouse clusters: name, flavor (badge: standalone/replicated/cloud), endpoint, version, status, last probed, "..." menu (Edit, Re-probe capabilities, Delete).
+
+**Add cluster wizard** (`/settings/clusters/new`) — 4 steps:
+
+**Step 1: Flavor**
+- Three radio cards:
+  - "Standalone — a single ClickHouse server"
+  - "Replicated — multi-shard or replicated cluster with Keeper/ZooKeeper"
+  - "ClickHouse Cloud — managed service"
+- Each card shows a one-line note on which features Sangam will/won't surface for that flavor.
+
+**Step 2: Connection**
+- `name` (unique within install), `endpoint` (host:port), `database` (default), `username`, `password`, `tls_enabled` (toggle, defaulted to true for Cloud), `tls_skip_verify` (advanced).
+- "Test connection" button — pings system pool, shows version on success or RFC 7807 error on failure.
+
+**Step 3: Sandbox user (optional)**
+- Toggle: "Create a sandboxed ClickHouse user for user-authored SQL (workflow steps, ad-hoc queries)?"
+- If on: Sangam runs `CREATE USER <sandbox_username> ...` with a restricted profile (no DDL, memory cap). Sangam asks for the sandbox username and password.
+- If off: user-authored SQL runs as the same user as introspection — note shown explaining the security tradeoff.
+
+**Step 4: Capability probe results**
+- Sangam runs the full capability probe immediately and shows the results table:
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ Capability                  Detected   Affects                   │
+│ ──────────────────────────  ────────   ───────────────────────── │
+│ version                     25.3.2     Feature gating            │
+│ on_cluster_supported        ✓          Replicated DDL paths      │
+│ keeper_visible              ✓          Replication queue UX      │
+│ refresh_mv_supported        ✓          Refreshable MV management │
+│ mutations_visible           ✓          Optimizer apply           │
+│ s3_function_allowed         ✓          S3 ingestion              │
+│ kill_query_privilege        ✓          Backfill cancellation     │
+│ is_cloud                    —          —                         │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- Failed probes shown with `✕` and a tooltip explaining what feature will be unavailable.
+- "Finish" button registers the cluster. Selecting it as active is a separate explicit step (the user is shown a toast: "Cluster registered. Switch to it via the cluster picker.").
+
+**Edit cluster page**
+- Same form as Add (steps 2 + 3), pre-filled with masked values for password fields. Re-probe runs automatically after save.
+
+**Delete cluster dialog**
+- Two-step confirm + type-to-confirm.
+- Shows dependent resources count: pipelines, workflows, MV metadata, optimizer findings. Warns: "These will be unlinked but ClickHouse-side resources (MVs, tables, pipelines) are not touched. To clean up ClickHouse-side, drop them first."
+
+#### Generic system settings (`/settings/system`) — admin only
+- Telemetry toggle (opt-in, off by default). Shows the exact payload schema that would be sent.
+- Encryption key fingerprint (read-only; rotation procedure linked to operator runbook).
+- Sangam version + build SHA.
 
 #### Users (`/settings/users`) — admin only
 - Note at top: "The admin account is configured via `.env` and not shown here."
@@ -493,6 +571,7 @@ Tabs:
 
 ### 5.5 Keyboard shortcuts
 - ⌘K / Ctrl+K — command palette
+- `g c` — open cluster picker
 - `g t` — tables, `g w` — workflows, `g m` — MVs, `g p` — pipelines, `g o` — optimizer, `g a` — audit log
 - `?` — shortcuts modal
 
@@ -585,3 +664,4 @@ Also reserve an `actor_kind` icon for `ai_agent` in the audit log table — show
 
 `[2026-05-18]` Initial UI spec.
 `[2026-05-19]` Pipelines section added with Kafka and S3 wizard screens. Models section added for Phase 1.5. Wizard component formalised. Reserved AI panel slot in wizard layouts. Updated empty state for Pipelines using literal sangam (three converging rivers) motif.
+`[2026-05-26]` Multi-cluster UX added: top-bar cluster picker (§2.1.1) is now the global scope control — every list, dashboard, and detail page is filtered to the active cluster. Settings → ClickHouse Connection replaced with **Settings → Clusters** (§4.10), a registry of 1..N ClickHouse targets with an Add Cluster wizard (4 steps: flavor → connection → sandbox user → capability probe results). Added `g c` keyboard shortcut. Added Settings → System page for telemetry toggle, encryption key fingerprint, and version info.

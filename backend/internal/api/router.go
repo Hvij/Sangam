@@ -63,7 +63,7 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 		r.Post("/auth/login", authH.Login)
 		r.Group(func(r chi.Router) {
 			r.Use(func(next http.Handler) http.Handler {
-				return RequireAuth(db, next)
+				return RequireAuth(db, cfg.BootstrapEmail, next)
 			})
 			r.Post("/auth/logout", authH.Logout)
 			r.Get("/auth/me", authH.Me)

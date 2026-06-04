@@ -19,7 +19,7 @@ Sangam exists because Hevo, Fivetran, Estuary, and Airbyte are not ClickHouse-na
 
 **What Sangam does:**
 - **Manages materialized views** — registry (live from `system.tables`), dependency graph, lag detection, safe backfill.
-- **Runs SQL workflows** — DAGs of SQL steps with retries, cron scheduling, parallel branches, conditional steps, failure callbacks.
+- **Runs SQL workflows** *(Phase 1.5)* — DAGs of SQL steps with retries, cron scheduling, parallel branches, conditional steps, failure callbacks. Moved out of Phase 1 (2026-06-03); Temporal enters the stack with it.
 - **Ingests from Kafka and S3** — declarative pipelines that generate native ClickHouse Kafka engine + MV + MergeTree setups for Kafka, and pattern-based file ingestion with user-defined upsert semantics for S3.
 - **Introspects ClickHouse** — tables, columns, parts, queries, memory, merges, mutations.
 - **Suggests optimizations** — Nullable-with-zero-nulls, LowCardinality candidates, missing codecs, too-many-parts warnings, suboptimal ORDER BY.
@@ -45,7 +45,7 @@ Three access tiers:
 (Viewer role is optional in Phase 1 — can be deferred to M5 if needed.)
 
 ### 2.1 Admin credential model
-The admin credentials live in the `.env` file, not the database. On every backend startup, Sangam reads `SANGAM_ADMIN_EMAIL` and `SANGAM_ADMIN_PASSWORD` and treats whoever logs in with those credentials as the admin. There is no "admin user row in Postgres" for the primary admin.
+The admin credentials live in the `.env` file, not the database. On every backend startup, Sangam reads `SANGAM_BOOTSTRAP_ADMIN_EMAIL` and `SANGAM_BOOTSTRAP_ADMIN_PASSWORD` and treats whoever logs in with those credentials as the admin. There is no "admin user row in Postgres" for the primary admin.
 
 This means:
 - Rotating the admin password is a one-line `.env` change followed by a backend restart.
@@ -67,10 +67,11 @@ Other users (engineer, viewer) live in Postgres normally, with Argon2id password
 | ClickHouse driver | **`github.com/ClickHouse/clickhouse-go/v2`** | Official, pooling, async insert, batch streaming. Native protocol (port 9000) default. |
 | Kafka client | **`github.com/segmentio/kafka-go`** | Pure Go, no CGo, idiomatic. Used only for schema sampling — ClickHouse Kafka engine does actual consumption. |
 | AWS / S3 | **`github.com/aws/aws-sdk-go-v2`** | Use `feature/s3/manager` for downloads. |
-| State DB | **Postgres 18** | Required for team mode (users, transactional jobs, audit). |
-| Job queue | **River** (`github.com/riverqueue/river`) | Postgres-backed, transactional enqueue. |
+| State DB | **Postgres 18** | **The single durable state store** for all Sangam data (ADR 0007); ClickHouse instances are pure managed targets. Also backs Temporal once it lands in Phase 1.5. |
+| Workflow engine | **Temporal** (`go.temporal.io/sdk` + `temporalio/auto-setup` container, Postgres-persisted) | **Deferred to Phase 1.5** (not in Phase 1 — see roadmap). DAGs, retries, cron, signals, cancellation, parallel branches, replay-safe history. Sangam hosts the Worker in-process; YAML workflows compile to Temporal workflow code. |
+| Job queue (non-workflow) | **River** (`github.com/riverqueue/river`) | Postgres-backed, transactional enqueue. Used for *ops* jobs only (MV health probes, schema sampling, S3 polling, optimizer scans). Workflow execution lives in Temporal, not River. |
 | Migrations | **`golang-migrate/migrate/v4`** | `//go:embed migrations/*.sql`. |
-| Query layer | **sqlc** | Type-safe SQL. No ORM. |
+| Query layer | **sqlc** (target) | Type-safe SQL, no ORM. *Adoption deferred — `internal/store` is currently hand-written `pgx`; match that until a dedicated sqlc pass.* |
 | Config | **Viper** | YAML + env + flags. |
 | Logging | **`log/slog`** (stdlib) | Zero dep, structured. |
 | Validation | **`go-playground/validator/v10`** | Standard. |
@@ -103,16 +104,19 @@ sangam/
 ├── README.md                       # public-facing intro
 ├── LICENSE                         # Apache-2.0
 ├── docker-compose.yml              # backend + frontend + postgres
-├── .env.example                    # documented env vars including SANGAM_ADMIN_*
+├── .env.example                    # documented env vars including SANGAM_BOOTSTRAP_ADMIN_*
 ├── Makefile                        # dev/build/test targets
 │
 ├── docs/
+│   ├── README.md                   # docs index (start here) — maps every doc + "build next"
 │   ├── architecture.md             # deep technical spec
 │   ├── phase-1.md                  # concrete Phase 1 requirements + AC
 │   ├── ui-spec.md                  # screens, components, design tokens
 │   ├── roadmap.md                  # all phases
-│   └── decisions/                  # ADRs
-│       └── 0001-stack-selection.md
+│   ├── progress/                   # live per-functionality build tracker (README + one file each)
+│   ├── decisions/                  # ADRs (0001–0007)
+│   │   └── 0001-stack-selection.md
+│   └── {DATA_MODEL,SECURITY,API_STANDARDS,OBSERVABILITY,INFRASTRUCTURE}.md  # deep reference specs
 │
 ├── backend/
 │   ├── go.mod
@@ -120,18 +124,22 @@ sangam/
 │   │   ├── server/                 # main HTTP + WS server
 │   │   └── migrate/                # state DB migrations CLI
 │   ├── internal/
-│   │   ├── api/                    # chi handlers
-│   │   ├── auth/                   # admin-from-env + DB user sessions, RBAC
-│   │   ├── ch/                     # ClickHouse adapter (introspection, exec)
+│   │   ├── api/                    # chi handlers (OpenAPI-driven)
+│   │   ├── auth/                   # admin-from-env + DB user sessions, RBAC, OIDC seam
+│   │   ├── clusters/               # ClickHouse cluster registry + capability detection
+│   │   ├── ch/                     # ClickHouse adapter (per-cluster pools, introspection, query-id tagging, sandbox user)
 │   │   ├── kafka/                  # Kafka schema sampling, pipeline DDL generation
 │   │   ├── s3/                     # S3 ingestion, path patterns, upsert logic
 │   │   ├── mv/                     # materialized view manager
 │   │   ├── modeling/               # single-SQL and multi-SQL DBT-style modeling (P1.5)
-│   │   ├── workflow/               # DAG engine
+│   │   ├── workflow/               # YAML DSL parser + Temporal workflow/activity definitions
+│   │   ├── temporalw/              # Temporal worker bootstrap (in-process, per-cluster task queues)
 │   │   ├── optimizer/              # deterministic optimization checks
-│   │   ├── store/                  # sqlc-generated Postgres queries
-│   │   ├── jobs/                   # River workers
+│   │   ├── store/                  # sqlc-generated Postgres queries (all data access here)
+│   │   ├── jobs/                   # River workers (non-workflow ops jobs)
 │   │   ├── ws/                     # WebSocket hubs
+│   │   ├── telemetry/              # opt-in anonymous usage telemetry
+│   │   ├── obs/                    # slog, Prometheus, OTel setup
 │   │   ├── config/                 # Viper config
 │   │   └── version/                # build info
 │   ├── migrations/                 # Postgres state DB migrations
@@ -193,7 +201,7 @@ These conventions are non-negotiable. Both Claude Design and Claude Code must fo
 
 ### 5.4 Secrets
 - **Never commit secrets, .env files, or hostnames** to the repo. `.env.example` is committed; `.env` is gitignored.
-- **Admin credentials** live in `.env` only (`SANGAM_ADMIN_EMAIL`, `SANGAM_ADMIN_PASSWORD`). Never persisted to Postgres in any form.
+- **Admin credentials** live in `.env` only (`SANGAM_BOOTSTRAP_ADMIN_EMAIL`, `SANGAM_BOOTSTRAP_ADMIN_PASSWORD`). Never persisted to Postgres in any form. Implemented via a `Provider` chain (env-admin first, then DB users) — the bootstrap no longer writes the admin to Postgres.
 - **Other credentials** (ClickHouse, Kafka, S3) stored AES-256-GCM encrypted in Postgres, key from `SANGAM_ENCRYPTION_KEY` env (32 bytes base64).
 - Backend never logs full DSNs — redact passwords on startup banner.
 - Frontend never receives plaintext credentials. Returns `****` for password fields when reading existing records.
@@ -241,7 +249,7 @@ Pre-flight checks before any code generation:
 2. **Check the module you're working in.** Module-local CLAUDE.md files override root conventions where they conflict.
 3. **Match existing patterns.** Before generating a new HTTP handler, read three existing handlers in `internal/api/`. Mirror their structure.
 4. **Generate from the OpenAPI spec.** New endpoint = add to `openapi.yaml` first, regenerate stubs with `oapi-codegen`, then fill in the handler.
-5. **Generate state DB queries via sqlc.** New query = add SQL to `backend/internal/store/queries/*.sql`, run `sqlc generate`, use the typed function.
+5. **State DB queries: match the existing hand-written `pgx` in `internal/store`.** sqlc is the eventual target but its adoption is deferred — do NOT introduce a sqlc pipeline ad hoc; add a typed method alongside the existing ones.
 6. **For ClickHouse queries**, use the `internal/ch` package's `Client` interface. Never `database/sql.Open("clickhouse", ...)` directly outside this package.
 7. **No new dependencies without an ADR.** Write an ADR in `docs/decisions/` first.
 8. **Write tests with the implementation.** Use testcontainers-go for any test that needs real ClickHouse or Postgres.
@@ -278,11 +286,13 @@ When generating UI mockups, design artifacts, or component drafts in claude.ai a
 
 | File | Read when |
 |---|---|
+| [`docs/README.md`](docs/README.md) | **Start here** — index of every doc + what to build next. |
+| [`docs/progress/`](docs/progress/) | Live per-functionality build status (resume work here). |
 | [`docs/architecture.md`](docs/architecture.md) | Designing data models, stack decisions, module boundaries. |
 | [`docs/phase-1.md`](docs/phase-1.md) | Building Phase 1 features. Has acceptance criteria. |
-| [`docs/ui-spec.md`](ui-spec.md) | Generating UI mockups or component drafts. |
+| [`docs/ui-spec.md`](docs/ui-spec.md) | Generating UI mockups or component drafts. |
 | [`docs/roadmap.md`](docs/roadmap.md) | Understanding what comes after Phase 1. |
-| [`docs/decisions/`](docs/decisions/) | Architectural decisions and their rationale. |
+| [`docs/decisions/`](docs/decisions/) | Architectural decisions and their rationale (ADRs 0001–0007). |
 
 ---
 
@@ -292,10 +302,11 @@ Required at startup:
 
 | Variable | Purpose | Example |
 |---|---|---|
-| `SANGAM_ADMIN_EMAIL` | Admin login email (env-only identity) | `admin@example.com` |
-| `SANGAM_ADMIN_PASSWORD` | Admin login password (plaintext in env) | `<strong-password>` |
+| `SANGAM_BOOTSTRAP_ADMIN_EMAIL` | Admin login email (env-only identity) | `admin@example.com` |
+| `SANGAM_BOOTSTRAP_ADMIN_PASSWORD` | Admin login password (plaintext in env) | `<strong-password>` |
 | `SANGAM_DB_URL` | Postgres connection string | `postgres://sangam:pw@postgres:5432/sangam` |
 | `SANGAM_ENCRYPTION_KEY` | 32-byte base64 key for credential encryption | `<base64>` |
+| `SANGAM_SESSION_SECRET` | Session signing/CSRF secret | `<random>` |
 
 Optional:
 
@@ -306,6 +317,10 @@ Optional:
 | `SANGAM_SESSION_LIFETIME` | `12h` | Session sliding timeout |
 | `SANGAM_SESSION_MAX_LIFETIME` | `720h` | Session absolute timeout (30d) |
 | `SANGAM_OTLP_ENDPOINT` | (unset) | Enable OpenTelemetry if set |
+| `SANGAM_EXPOSE_LOGIN_DEFAULTS` | `true` | Dev convenience: expose bootstrap creds on the login page |
+| `SANGAM_CORS_ORIGINS` | `http://localhost:3000,…:5173` | Allowed browser origins |
+| `SANGAM_DOCKER_HOST_ALIAS` | (unset) | Rewrites localhost→this alias when dialing CH from a container (e.g. `host.docker.internal`) |
+| `SANGAM_WEB_PORT` / `SANGAM_BACKEND_PORT` / `SANGAM_POSTGRES_PORT` | `3000` / `8000` / `5432` | Host port mappings (compose); container ports are fixed |
 | `LINEAGE_EXTERNAL_URL` | (unset) | If set, adds "View in Lineage" deep links |
 
 Use `SANGAM_<VAR>_FILE=/path/to/secret` for any of the above to read from a Docker secrets file instead of env directly.
@@ -316,3 +331,5 @@ Use `SANGAM_<VAR>_FILE=/path/to/secret` for any of the above to read from a Dock
 
 `[2026-05-18]` Initial CLAUDE.md.
 `[2026-05-19]` MV registry no longer cached in Postgres — live reads from `system.tables`. Admin credentials moved to `.env`. Kafka and S3 ingestion moved into Phase 1 (was Phase 2). Multi-SQL DBT-style modeling added to Phase 1.5.
+`[2026-05-26]` Principal architecture review. Right-sized for the real constraints (self-hosted OSS, 1–10 deployments, <50 users, no compliance regime). Three foundational shifts: (1) **Temporal embedded** as the workflow engine — replaces the bespoke YAML DAG engine on River; River retained for non-workflow ops jobs only; (2) **Multi-cluster is now a first-class primitive** — every domain entity carries `cluster_id`, cluster registration runs a capability probe (standalone / replicated / Cloud), DDL generation branches on capability flags, not flavor; (3) **OpenAPI 3.1 is the single source of truth** — CI lint gate fails on spec/route drift, both Go server stubs and TS client are generated from it. Multi-region, multi-tenant central control plane, microservice extraction, and plugin runtime are explicit non-goals. ADRs added: `docs/decisions/0001`–`0006`. See `docs/decisions/0005-no-saas-no-multi-region.md` for the reconciliation.
+`[2026-06-04]` Phase-1 execution pass + doc reconciliation. **Workflow engine moved to Phase 1.5** (Temporal enters the stack with it; Phase 1 MV backfill is a River job). **Admin env vars are `SANGAM_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD`** (not `SANGAM_ADMIN_*`); env-only admin implemented via a `Provider` chain (no admin row in Postgres). **sqlc adoption deferred** — `internal/store` is hand-written `pgx` for now; match it. **Postgres affirmed as the single state store** (ADR `0007`); ClickHouse instances are pure managed targets. Build proceeds **one functionality at a time** with live status in `docs/progress/`. Docs consolidated (removed `IMPLEMENTATION.md`/`phase1.md`/`openapi-stub.md`; added `docs/README.md` index). Kafka ingestion verified end-to-end on `catalog_orders`.

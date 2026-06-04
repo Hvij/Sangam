@@ -10,19 +10,19 @@ import (
 
 // AuditEvent is a single audit_log row.
 type AuditEvent struct {
-	ID            ulid.ID
-	ActorUserID   *ulid.ID
-	ActorKind     string
-	ActorEmail    string
-	Action        string
-	ResourceKind  string
-	ResourceID    string
-	BeforeState   json.RawMessage
-	AfterState    json.RawMessage
-	RequestID     string
-	IPAddress     string
-	UserAgent     string
-	OccurredAt    time.Time
+	ID           ulid.ID
+	ActorUserID  *ulid.ID
+	ActorKind    string
+	ActorEmail   string
+	Action       string
+	ResourceKind string
+	ResourceID   string
+	BeforeState  json.RawMessage
+	AfterState   json.RawMessage
+	RequestID    string
+	IPAddress    string
+	UserAgent    string
+	OccurredAt   time.Time
 }
 
 // ListAuditEvents returns recent audit events with simple filters. Pagination uses
@@ -32,7 +32,7 @@ func (db *DB) ListAuditEvents(ctx context.Context, actorEmail, action, resourceK
 		limit = 100
 	}
 	q := `
-SELECT a.id, a.actor_user_id, a.actor_kind, COALESCE(u.email, ''), a.action, a.resource_kind, a.resource_id,
+SELECT a.id, a.actor_user_id, a.actor_kind, COALESCE(NULLIF(a.actor_email, ''), u.email, ''), a.action, a.resource_kind, a.resource_id,
   a.before_state, a.after_state, a.request_id, a.ip_address, a.user_agent, a.occurred_at
 FROM audit_log a
 LEFT JOIN users u ON u.id = a.actor_user_id
@@ -40,7 +40,7 @@ WHERE 1=1`
 	args := []interface{}{}
 	if actorEmail != "" {
 		args = append(args, actorEmail)
-		q += " AND u.email ILIKE $" + numToParam(len(args))
+		q += " AND COALESCE(NULLIF(a.actor_email, ''), u.email, '') ILIKE $" + numToParam(len(args))
 	}
 	if action != "" {
 		args = append(args, action+"%")

@@ -13,7 +13,7 @@ import (
 // stored in the database. ClickHouse credentials are never read from environment; they
 // must be configured through the in-app Settings page.
 func Run(ctx context.Context, cfg config.Config, db *store.DB, chMgr *ch.Manager) error {
-	if err := syncDefaultAdmin(ctx, cfg, db); err != nil {
+	if err := checkAdminIdentity(ctx, cfg, db); err != nil {
 		return err
 	}
 

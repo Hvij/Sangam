@@ -20,8 +20,9 @@ func RequestID(next http.Handler) http.Handler {
 	})
 }
 
-// RequireAuth loads session from cookie.
-func RequireAuth(db *store.DB, next http.Handler) http.Handler {
+// RequireAuth loads the session from the cookie. For an env-admin session the identity
+// is resolved from the configured admin email rather than the database (CLAUDE.md §2.1).
+func RequireAuth(db *store.DB, adminEmail string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(auth.SessionCookieName)
 		if err != nil {
@@ -40,6 +41,13 @@ func RequireAuth(db *store.DB, next http.Handler) http.Handler {
 			Name:               su.Name,
 			Role:               su.Role,
 			MustChangePassword: su.MustChangePassword,
+			IsAdminSession:     su.IsAdminSession,
+		}
+		if su.IsAdminSession {
+			u.Email = adminEmail
+			u.Name = "Admin"
+			u.Role = "admin"
+			u.MustChangePassword = false
 		}
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
 	})
