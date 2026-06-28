@@ -39,12 +39,13 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 	tablesH := &TablesHandlers{CHManager: chMgr}
 	mvH := &MVHandlers{DB: db, CHManager: chMgr, JobClient: jobClient}
 	workflowH := &WorkflowHandlers{DB: db, CHManager: chMgr, JobClient: jobClient}
-	pipelinesH := &PipelinesHandlers{DB: db, CHManager: chMgr}
+	pipelinesH := &PipelinesHandlers{DB: db, CHManager: chMgr, JobClient: jobClient}
 	queriesH := &QueriesHandlers{CHManager: chMgr}
 	optimizerH := &OptimizerHandlers{DB: db, CHManager: chMgr, JobClient: jobClient}
 	auditH := &AuditHandlers{DB: db}
 	kafkaH := &KafkaBrokersHandlers{DB: db, CHManager: chMgr}
 	s3H := &S3BucketsHandlers{DB: db, CHManager: chMgr}
+	gsheetH := &GoogleSheetsHandlers{DB: db, CHManager: chMgr}
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -131,6 +132,8 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 
 				r.Get("/optimizer/findings", optimizerH.ListFindings)
 				r.Get("/optimizer/scans", optimizerH.ListScans)
+				r.With(RequireRole("admin", "engineer")).Get("/optimizer/queries/hot", optimizerH.HotQueries)
+				r.With(RequireRole("admin", "engineer")).Post("/optimizer/tables/analyze", optimizerH.AnalyzeTables)
 				r.With(RequireRole("admin", "engineer")).Post("/optimizer/scan", func(w http.ResponseWriter, req *http.Request) {
 					req = SetAudit(req, "optimizer.scan.start", "optimizer", "", nil)
 					optimizerH.StartScan(w, req)
@@ -142,6 +145,13 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 				r.With(RequireRole("admin", "engineer")).Post("/optimizer/findings/{id}/dismiss", func(w http.ResponseWriter, req *http.Request) {
 					req = SetAudit(req, "optimizer.dismiss", "finding", chi.URLParam(req, "id"), nil)
 					optimizerH.Dismiss(w, req)
+				})
+
+				r.Get("/optimizer/disks", optimizerH.ListDiskSnapshots)
+				r.Get("/optimizer/disks/history", optimizerH.DiskSnapshotHistory)
+				r.With(RequireRole("admin", "engineer")).Post("/optimizer/disks/scan", func(w http.ResponseWriter, req *http.Request) {
+					req = SetAudit(req, "optimizer.disk.scan", "optimizer", "", nil)
+					optimizerH.StartDiskScan(w, req)
 				})
 			})
 
@@ -172,9 +182,13 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 			r.Get("/workflows/{id}/runs/{runId}/steps", workflowH.ListSteps)
 			r.Get("/workflows/{id}/runs/{runId}/logs", workflowH.RunLogs)
 
-			// Pipelines CRUD (Kafka + S3).
+			// Pipelines CRUD (Kafka + S3 + gsheet).
 			r.Get("/pipelines", pipelinesH.List)
-			r.Get("/pipelines/{id}", pipelinesH.Get)
+			r.Get("/pipelines/kafka/discover", pipelinesH.DiscoverKafka)
+			r.With(RequireRole("admin", "engineer")).Post("/pipelines/kafka/import", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "pipeline.kafka.import", "pipeline", "", nil)
+				pipelinesH.ImportKafka(w, req)
+			})
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/kafka", func(w http.ResponseWriter, req *http.Request) {
 				req = SetAudit(req, "pipeline.kafka.create", "pipeline", "", nil)
 				pipelinesH.CreateKafka(w, req)
@@ -183,6 +197,14 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 				req = SetAudit(req, "pipeline.s3.create", "pipeline", "", nil)
 				pipelinesH.CreateS3(w, req)
 			})
+			r.With(RequireRole("admin", "engineer")).Post("/pipelines/gsheet", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "pipeline.gsheet.create", "pipeline", "", nil)
+				pipelinesH.CreateGSheet(w, req)
+			})
+			r.Get("/pipelines/{id}", pipelinesH.Get)
+			r.Get("/pipelines/{id}/health", pipelinesH.Health)
+			r.Get("/pipelines/{id}/objects", pipelinesH.Objects)
+			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/refresh", pipelinesH.RefreshGSheet)
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/pause", pipelinesH.Pause)
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/resume", pipelinesH.Resume)
 			r.With(RequireRole("admin")).Delete("/pipelines/{id}", func(w http.ResponseWriter, req *http.Request) {
@@ -214,6 +236,19 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 				s3H.Delete(w, req)
 			})
 			r.With(RequireRole("admin", "engineer")).Post("/s3-buckets/{id}/preview", s3H.PreviewPattern)
+
+			// Google Sheets connections.
+			r.Get("/google-sheets-connections", gsheetH.List)
+			r.With(RequireRole("admin")).Post("/google-sheets-connections", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "gsheet_connection.create", "gsheet_connection", "", nil)
+				gsheetH.Create(w, req)
+			})
+			r.With(RequireRole("admin")).Delete("/google-sheets-connections/{id}", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "gsheet_connection.delete", "gsheet_connection", chi.URLParam(req, "id"), nil)
+				gsheetH.Delete(w, req)
+			})
+			r.With(RequireRole("admin", "engineer")).Post("/google-sheets-connections/{id}/preview", gsheetH.PreviewSheet)
+			r.With(RequireRole("admin", "engineer")).Post("/google-sheets-connections/{id}/sheets", gsheetH.ListSheets)
 
 			// Audit log — admin sees all, engineer sees own actions.
 			r.Get("/audit-log", auditH.List)

@@ -62,6 +62,26 @@ type ColumnRow struct {
 	Nullable bool
 }
 
+// ViewRefreshRow is one row from system.view_refreshes (refreshable materialized views).
+type ViewRefreshRow struct {
+	Database              string
+	View                  string
+	Status                string
+	LastSuccessTime       *time.Time
+	LastSuccessDurationMs *uint64
+	LastRefreshTime       *time.Time
+	LastRefreshReplica    string
+	NextRefreshTime       *time.Time
+	Exception             string
+	Retry                 uint64
+	Progress              *float64
+	ReadRows              *uint64
+	ReadBytes             *uint64
+	TotalRows             *uint64
+	WrittenRows           *uint64
+	WrittenBytes          *uint64
+}
+
 // MVRow is a row from system.tables filtered to MaterializedView engine, augmented
 // with the view's AS SELECT body parsed from create_table_query when possible.
 type MVRow struct {
@@ -293,6 +313,64 @@ ORDER BY database, name`
 	return out, rows.Err()
 }
 
+// ListViewRefreshes returns refresh status for all refreshable materialized views.
+// Returns an empty slice when system.view_refreshes is unavailable (older ClickHouse).
+func (c *Client) ListViewRefreshes(ctx context.Context) ([]ViewRefreshRow, error) {
+	q := `
+SELECT
+  database,
+  view,
+  status,
+  last_success_time,
+  last_success_duration_ms,
+  last_refresh_time,
+  last_refresh_replica,
+  next_refresh_time,
+  exception,
+  retry,
+  progress,
+  read_rows,
+  read_bytes,
+  total_rows,
+  written_rows,
+  written_bytes
+FROM system.view_refreshes
+WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+ORDER BY database, view`
+	rows, err := c.systemConn.Query(chCtx(ctx, "list-view-refreshes"), q)
+	if err != nil {
+		if strings.Contains(err.Error(), "view_refreshes") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ViewRefreshRow
+	for rows.Next() {
+		var r ViewRefreshRow
+		if err := rows.Scan(
+			&r.Database, &r.View, &r.Status,
+			&r.LastSuccessTime, &r.LastSuccessDurationMs,
+			&r.LastRefreshTime, &r.LastRefreshReplica, &r.NextRefreshTime,
+			&r.Exception, &r.Retry, &r.Progress,
+			&r.ReadRows, &r.ReadBytes, &r.TotalRows,
+			&r.WrittenRows, &r.WrittenBytes,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// QuerySystem runs a read query on the system connection pool.
+func (c *Client) QuerySystem(ctx context.Context, suffix, query string, args ...any) (driver.Rows, error) {
+	if c == nil || c.systemConn == nil {
+		return nil, fmt.Errorf("clickhouse client not available")
+	}
+	return c.systemConn.Query(chCtx(ctx, suffix), query, args...)
+}
+
 // TableRowCount returns the row count from system.tables for one table.
 func (c *Client) TableRowCount(ctx context.Context, database, table string) (int64, error) {
 	var n int64
@@ -357,6 +435,34 @@ func (c *Client) PreviewSelect(ctx context.Context, query string, limit int) ([]
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// InsertRows batch-inserts rows into a table using the native protocol.
+func (c *Client) InsertRows(ctx context.Context, database, table string, columns []string, rows [][]any, resourceType, resourceID string) (int, error) {
+	if c == nil || c.userConn == nil || len(rows) == 0 {
+		return 0, nil
+	}
+	colList := strings.Join(columns, ", ")
+	q := fmt.Sprintf("INSERT INTO `%s`.`%s` (%s)", escapeCHIdent(database), escapeCHIdent(table), colList)
+	id := fmt.Sprintf("sangam:%s:%s", resourceType, resourceID)
+	cctx := clickhouse.Context(ctx, clickhouse.WithQueryID(id))
+	batch, err := c.userConn.PrepareBatch(cctx, q)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if err := batch.Append(row...); err != nil {
+			return 0, err
+		}
+	}
+	if err := batch.Send(); err != nil {
+		return 0, err
+	}
+	return len(rows), nil
+}
+
+func escapeCHIdent(s string) string {
+	return strings.ReplaceAll(s, "`", "``")
 }
 
 // extractTOTarget parses "TO db.table" from the CREATE MATERIALIZED VIEW statement.

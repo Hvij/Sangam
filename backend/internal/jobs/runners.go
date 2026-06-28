@@ -49,11 +49,27 @@ func runS3Refresh(ctx context.Context, deps Deps, args S3RefreshArgs) error {
 	return nil
 }
 
+func runGSheetRefresh(ctx context.Context, deps Deps, args GSheetRefreshArgs) error {
+	if GSheetRefreshRunner != nil {
+		return GSheetRefreshRunner(ctx, deps, args)
+	}
+	slog.Debug("gsheet refresh skipped — runner not registered", "pipeline_id", args.PipelineID)
+	return nil
+}
+
 func runOptimizerScan(ctx context.Context, deps Deps, args OptimizerScanArgs) error {
 	if OptimizerScanRunner != nil {
 		return OptimizerScanRunner(ctx, deps, args)
 	}
 	slog.Debug("optimizer scan skipped — runner not registered", "scan_id", args.ScanID)
+	return nil
+}
+
+func runDiskMonitor(ctx context.Context, deps Deps, args DiskMonitorArgs) error {
+	if DiskMonitorRunner != nil {
+		return DiskMonitorRunner(ctx, deps, args)
+	}
+	slog.Debug("disk monitor skipped — runner not registered", "scan_kind", args.ScanKind)
 	return nil
 }
 
@@ -66,5 +82,7 @@ var (
 	WorkflowRunner      func(ctx context.Context, deps Deps, args WorkflowRunArgs) error
 	KafkaDriftRunner    func(ctx context.Context, deps Deps, args KafkaDriftCheckArgs) error
 	S3RefreshRunner     func(ctx context.Context, deps Deps, args S3RefreshArgs) error
+	GSheetRefreshRunner func(ctx context.Context, deps Deps, args GSheetRefreshArgs) error
 	OptimizerScanRunner func(ctx context.Context, deps Deps, args OptimizerScanArgs) error
+	DiskMonitorRunner   func(ctx context.Context, deps Deps, args DiskMonitorArgs) error
 )

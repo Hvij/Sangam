@@ -14,10 +14,12 @@ import (
 	"github.com/sangam/sangam/backend/internal/bootstrap"
 	"github.com/sangam/sangam/backend/internal/ch"
 	"github.com/sangam/sangam/backend/internal/config"
+	"github.com/sangam/sangam/backend/internal/gsheet"
 	"github.com/sangam/sangam/backend/internal/jobs"
 	migratepkg "github.com/sangam/sangam/backend/internal/migrate"
 	"github.com/sangam/sangam/backend/internal/mv"
 	"github.com/sangam/sangam/backend/internal/optimizer"
+	"github.com/sangam/sangam/backend/internal/optimizer/diskmonitor"
 	"github.com/sangam/sangam/backend/internal/store"
 	"github.com/sangam/sangam/backend/internal/workflow"
 	"github.com/sangam/sangam/backend/internal/ws"
@@ -61,6 +63,10 @@ func main() {
 	jobs.MVBackfillRunner = mv.RunBackfill
 	jobs.WorkflowRunner = workflow.RunWorkflowJob
 	jobs.OptimizerScanRunner = optimizer.RunScan
+	jobs.DiskMonitorRunner = diskmonitor.Run
+	jobs.GSheetRefreshRunner = func(ctx context.Context, deps jobs.Deps, args jobs.GSheetRefreshArgs) error {
+		return gsheet.RunRefresh(ctx, deps.DB, deps.CHManager, deps.CHManager.DecryptPassword, args.PipelineID)
+	}
 
 	jobClient, err := jobs.New(ctx, pool, jobs.Deps{DB: db, CHManager: chMgr, Hub: hub})
 	if err != nil {
@@ -75,6 +81,12 @@ func main() {
 
 	// Periodic MV health sweep.
 	go startPeriodicMVHealth(ctx, jobClient)
+
+	// Periodic Google Sheets refresh scheduler.
+	go startPeriodicGSheetRefresh(ctx, db, jobClient)
+
+	// Daily disk monitor for non-local (object/remote) disks.
+	go startPeriodicDiskMonitor(ctx, jobClient)
 
 	// Periodic workflow scheduler (1-minute tick).
 	go workflow.StartScheduler(ctx, db, jobClient)
@@ -114,6 +126,47 @@ func startPeriodicMVHealth(ctx context.Context, jobClient *jobs.Client) {
 			return
 		case <-t.C:
 			_ = jobClient.Insert(ctx, jobs.MVHealthArgs{}, nil)
+		}
+	}
+}
+
+// startPeriodicGSheetRefresh enqueues sync jobs for gsheet pipelines past their refresh interval.
+func startPeriodicGSheetRefresh(ctx context.Context, db *store.DB, jobClient *jobs.Client) {
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pipelines, err := db.ListActiveGSheetPipelines(ctx)
+			if err != nil {
+				continue
+			}
+			for _, p := range pipelines {
+				in, err := gsheet.ConfigFromPipeline(p)
+				if err != nil || !gsheet.RefreshDue(p, in) {
+					continue
+				}
+				_ = jobClient.Insert(ctx, jobs.GSheetRefreshArgs{PipelineID: p.ID.String()}, nil)
+			}
+		}
+	}
+}
+
+// startPeriodicDiskMonitor enqueues a scheduled disk scan once per day for non-local disks.
+func startPeriodicDiskMonitor(ctx context.Context, jobClient *jobs.Client) {
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = jobClient.Insert(ctx, jobs.DiskMonitorArgs{
+				ScanKind:    "scheduled",
+				TriggeredBy: "scheduler",
+			}, nil)
 		}
 	}
 }

@@ -272,6 +272,7 @@ export const api = {
   listPipelines: (sourceKind?: string) =>
     request<{ items: Pipeline[] }>(`/api/v1/pipelines${sourceKind ? `?source_kind=${sourceKind}` : ''}`),
   getPipeline: (id: string) => request<Pipeline>(`/api/v1/pipelines/${id}`),
+  getPipelineHealth: (id: string) => request<PipelineHealth>(`/api/v1/pipelines/${id}/health`),
   createKafkaPipeline: (body: KafkaPipelineBody) =>
     request<{ pipeline: Pipeline; plan: KafkaDDLPlan }>('/api/v1/pipelines/kafka', {
       method: 'POST',
@@ -288,6 +289,15 @@ export const api = {
     request<void>(`/api/v1/pipelines/${id}/resume`, { method: 'POST' }),
   deletePipeline: (id: string) =>
     request<void>(`/api/v1/pipelines/${id}`, { method: 'DELETE' }),
+  discoverKafkaPipelines: () =>
+    request<{ items: DiscoveredKafkaPipeline[] }>('/api/v1/pipelines/kafka/discover'),
+  importKafkaPipelines: (body: { items: KafkaImportItem[] }) =>
+    request<{ items: Pipeline[] }>('/api/v1/pipelines/kafka/import', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getPipelineObjects: (id: string) =>
+    request<PipelineObjectsResponse>(`/api/v1/pipelines/${id}/objects`),
 
   // ------- Kafka brokers -------
   listKafkaBrokers: () => request<{ items: KafkaBroker[] }>('/api/v1/kafka-brokers'),
@@ -315,6 +325,37 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  // ------- Google Sheets connections -------
+  listGoogleSheetsConnections: () =>
+    request<{ items: GoogleSheetsConnection[] }>('/api/v1/google-sheets-connections'),
+  createGoogleSheetsConnection: (body: { name: string; service_account_json: string }) =>
+    request<GoogleSheetsConnection>('/api/v1/google-sheets-connections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteGoogleSheetsConnection: (id: string) =>
+    request<void>(`/api/v1/google-sheets-connections/${id}`, { method: 'DELETE' }),
+  previewGoogleSheet: (
+    id: string,
+    body: { spreadsheet_id: string; sheet_name?: string; range?: string },
+  ) =>
+    request<GSheetPreviewResult>(`/api/v1/google-sheets-connections/${id}/preview`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listGoogleSheetTabs: (id: string, body: { spreadsheet_id: string }) =>
+    request<{ items: string[]; spreadsheet_id: string }>(
+      `/api/v1/google-sheets-connections/${id}/sheets`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  createGSheetPipeline: (body: GSheetPipelineBody) =>
+    request<{ pipeline: Pipeline; plan: GSheetDDLPlan }>('/api/v1/pipelines/gsheet', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  refreshGSheetPipeline: (id: string) =>
+    request<void>(`/api/v1/pipelines/${id}/refresh`, { method: 'POST' }),
+
   // ------- Queries -------
   slowQueries: () => request<{ items: SlowQueryRow[] }>('/api/v1/queries/slow'),
   explain: (sql: string, mode: 'PLAN' | 'PIPELINE' | 'SYNTAX' | 'ESTIMATE' = 'PLAN') =>
@@ -334,6 +375,18 @@ export const api = {
     request<void>(`/api/v1/optimizer/findings/${id}/apply`, { method: 'POST' }),
   dismissFinding: (id: string) =>
     request<void>(`/api/v1/optimizer/findings/${id}/dismiss`, { method: 'POST' }),
+  hotQueries: () => request<{ items: HotQueryRow[] }>('/api/v1/optimizer/queries/hot'),
+  analyzeTables: (tables: TableRef[]) =>
+    request<{ profiles: TableProfile[]; findings: OptimizerFinding[] }>('/api/v1/optimizer/tables/analyze', {
+      method: 'POST',
+      body: JSON.stringify({ tables }),
+    }),
+  listDiskSnapshots: () =>
+    request<{ items: DiskSnapshot[] }>('/api/v1/optimizer/disks'),
+  startDiskScan: () =>
+    request<{ status: string }>('/api/v1/optimizer/disks/scan', { method: 'POST' }),
+  diskSnapshotHistory: (disk: string) =>
+    request<{ items: DiskSnapshot[] }>(`/api/v1/optimizer/disks/history?disk=${encodeURIComponent(disk)}`),
 
   // ------- Audit -------
   listAudit: (filters: AuditFilters = {}) => {
@@ -357,17 +410,37 @@ export interface MVHealth {
   error?: string;
 }
 
+export interface MVRefreshStatus {
+  status: string;
+  last_success_time?: string | null;
+  last_success_duration_ms?: number | null;
+  last_refresh_time?: string | null;
+  next_refresh_time?: string | null;
+  last_refresh_replica?: string;
+  exception?: string;
+  retry?: number;
+  progress?: number | null;
+  read_rows?: number | null;
+  read_bytes?: number | null;
+  total_rows?: number | null;
+  written_rows?: number | null;
+  written_bytes?: number | null;
+}
+
 export interface MVItem {
   database: string;
   name: string;
+  kind: 'incremental' | 'refreshable';
   target_table?: string;
   source_tables?: string[];
+  select_query?: string;
   create_query?: string;
   total_rows: number;
   total_bytes: number;
   owner_email?: string;
   criticality?: string;
   tags?: unknown;
+  refresh?: MVRefreshStatus | null;
   health?: MVHealth | null;
 }
 
@@ -476,6 +549,67 @@ export interface Pipeline {
   created_by?: string;
 }
 
+export interface PipelineHealth {
+  status: 'healthy' | 'lagging' | 'paused' | 'stalled' | 'unknown' | 'error';
+  checked_at: string;
+  target_rows?: number;
+  target_bytes?: number;
+  messages_read?: number;
+  consumer_active?: boolean;
+  last_activity_at?: string;
+  last_synced_at?: string;
+  error?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface DiscoveredKafkaPipeline {
+  name: string;
+  kafka_engine_db: string;
+  kafka_engine_table: string;
+  mv_database: string;
+  mv_name: string;
+  mv_qualified: string;
+  target_database: string;
+  target_table: string;
+  topic?: string;
+  bootstrap_servers?: string;
+  consumer_group?: string;
+  already_registered: boolean;
+  registered_pipeline_id?: string;
+}
+
+export interface KafkaImportItem {
+  name: string;
+  kafka_engine_db: string;
+  kafka_engine_table: string;
+  mv_database: string;
+  mv_name: string;
+  target_database: string;
+  target_table: string;
+  topic?: string;
+  bootstrap_servers?: string;
+  consumer_group?: string;
+}
+
+export interface PipelineCHObject {
+  database: string;
+  name: string;
+  engine: string;
+  rows: number;
+  bytes: number;
+  order_by?: string;
+  partition_by?: string;
+  primary_key?: string;
+  create_query?: string;
+  columns: { name: string; type: string; default?: string; comment?: string; nullable: boolean }[];
+}
+
+export interface PipelineObjectsResponse {
+  kafka_engine?: PipelineCHObject;
+  materialized_view?: PipelineCHObject;
+  target_table?: PipelineCHObject;
+}
+
 export interface KafkaInferredField {
   name: string;
   type: string;
@@ -506,6 +640,7 @@ export interface KafkaPipelineBody {
   event_time_default?: string;
   use_replacing?: boolean;
   partition_by?: string;
+  engine_settings?: Record<string, string>;
 }
 
 export interface KafkaDDLPlan {
@@ -594,6 +729,43 @@ export interface S3DDLPlan {
   target_table?: string;
 }
 
+export interface GoogleSheetsConnection {
+  id: string;
+  name: string;
+  service_account_email: string;
+  has_credentials: boolean;
+}
+
+export interface GSheetPreviewResult {
+  spreadsheet_id: string;
+  sheet_name: string;
+  range: string;
+  columns: S3InferredColumn[];
+  preview: Record<string, string>[];
+  row_count: number;
+}
+
+export interface GSheetPipelineBody {
+  pipeline_name: string;
+  connection_id: string;
+  spreadsheet_id: string;
+  sheet_name: string;
+  range?: string;
+  target_database: string;
+  target_table: string;
+  stage_database?: string;
+  order_by?: string;
+  schema: S3InferredColumn[];
+  refresh_interval_min?: number;
+}
+
+export interface GSheetDDLPlan {
+  target_table_sql: string;
+  stage_table_sql: string;
+  target_table: string;
+  stage_table: string;
+}
+
 export interface SlowQueryRow {
   query_pattern: string;
   executions: number;
@@ -603,6 +775,54 @@ export interface SlowQueryRow {
   read_bytes: number;
   user: string;
   last_seen: string;
+}
+
+export interface HotQueryRow {
+  query_hash: string;
+  query_pattern: string;
+  example_query: string;
+  executions: number;
+  avg_memory: number;
+  max_memory: number;
+  avg_duration_ms: number;
+  max_duration_ms: number;
+  read_rows: number;
+  read_bytes: number;
+  avg_cpu_micros: number;
+  max_cpu_micros: number;
+  last_seen: string;
+  user: string;
+  severity: string;
+}
+
+export interface TableRef {
+  database: string;
+  table: string;
+}
+
+export interface ColumnProfile {
+  name: string;
+  type: string;
+  nullable: boolean;
+  null_percent?: number;
+  distinct_count?: number;
+  sampled_row_count?: number;
+  low_cardinality_candidate: boolean;
+  nullable_unused: boolean;
+  compressed_bytes?: number;
+}
+
+export interface TableProfile {
+  database: string;
+  table: string;
+  engine?: string;
+  row_count: number;
+  bytes_on_disk: number;
+  last_modified?: string;
+  metadata_modified?: string;
+  queries_per_day: number;
+  columns: ColumnProfile[];
+  error?: string;
 }
 
 export interface OptimizerFinding {
@@ -629,6 +849,30 @@ export interface OptimizerScan {
   FindingsCount: number;
   Error?: string;
   TriggeredBy?: string;
+}
+
+export interface DiskTableUsage {
+  database: string;
+  table: string;
+  bytes_on_disk: number;
+  rows: number;
+  read_bytes_24h: number;
+}
+
+export interface DiskSnapshot {
+  ID: string;
+  CapturedAt: string;
+  DiskName: string;
+  DiskType: string;
+  DiskPath: string;
+  IsRemote: boolean;
+  TotalSpace: number;
+  FreeSpace: number;
+  UsedBytes: number;
+  ReadBytes24h: number;
+  Tables: DiskTableUsage[];
+  TriggeredBy: string;
+  ScanKind: string;
 }
 
 export interface AuditFilters {

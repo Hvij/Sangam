@@ -5,7 +5,7 @@
 | Concern | Where |
 |---|---|
 | Self-metric set & feature gating | this document |
-| Operator runbook (alerts, troubleshooting) | [`docs/operator-runbook.md`](docs/operator-runbook.md) |
+| Operator runbook (alerts, troubleshooting) | [`docs/operator-runbook.md`](operator-runbook.md) |
 | Infrastructure context | [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) |
 
 ---
@@ -278,7 +278,7 @@ See [`DATA_MODEL.md`](DATA_MODEL.md) §7 for the schema.
 - **No external APM agent.** OTel is the standard; if an operator wants Datadog/New Relic/etc., they point an OTel collector at our exporter.
 - **No log aggregation built-in.** `docker logs` is the floor; operators ship logs with Fluent Bit / Vector / Loki as they prefer.
 - **No proactive paging from Sangam itself.** Sangam exposes signals; the operator's alerting stack decides who gets paged.
-- **No "Sangam telemetry" replacement for operator metrics.** Our opt-in telemetry (see [`docs/decisions/0006`](docs/decisions/0006-opt-in-telemetry.md)) is for *us* (the maintainers); it is not an observability backend for the operator.
+- **No "Sangam telemetry" replacement for operator metrics.** Our opt-in telemetry (see [`docs/decisions/0006`](decisions/0006-opt-in-telemetry.md)) is for *us* (the maintainers); it is not an observability backend for the operator.
 
 ---
 

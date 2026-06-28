@@ -10,7 +10,7 @@ Sangam's data lives in three places:
 | **Postgres (database `temporal` + `temporal_visibility`)** | Temporal's persistence (workflow history, schedules, task queues). Owned by Temporal; **opaque to Sangam app code**. Backed up alongside Sangam DB. |
 | **ClickHouse target(s)** | The data being managed. Sangam reads `system.*` live; never duplicated to Postgres. |
 
-For the *why* of this split see [`docs/architecture.md`](docs/architecture.md) §1.
+For the *why* of this split see [`docs/architecture.md`](architecture.md) §1.
 
 ---
 
@@ -123,7 +123,7 @@ Rate-limit counter; sweep on schedule.
 ## 4. Cluster registry
 
 ### `clickhouse_clusters`
-1..N rows from day one (multi-cluster is first-class — [`docs/decisions/0003`](docs/decisions/0003-multi-cluster-first-class.md)).
+1..N rows from day one (multi-cluster is first-class — [`docs/decisions/0003`](decisions/0003-multi-cluster-first-class.md)).
 
 | Column | Type | Notes |
 |---|---|---|
@@ -144,7 +144,7 @@ Rate-limit counter; sweep on schedule.
 | `created_at` / `updated_at` | `TIMESTAMPTZ` | |
 
 ### `cluster_capabilities`
-Capability matrix; written by the probe runner. See [`docs/clickhouse-capability-matrix.md`](docs/clickhouse-capability-matrix.md).
+Capability matrix; written by the probe runner. See [`docs/clickhouse-capability-matrix.md`](clickhouse-capability-matrix.md).
 
 | Column | Type | Notes |
 |---|---|---|
@@ -494,7 +494,7 @@ Partitioned daily. Retention default 365d; tunable per operator policy.
 **Indexes**: `(occurred_at DESC)`, `(actor_user_id, occurred_at DESC)`, `(cluster_id, occurred_at DESC)`, `(resource_kind, resource_id, occurred_at DESC)`.
 
 ### `telemetry_state`
-Opt-in telemetry — see [`docs/decisions/0006`](docs/decisions/0006-opt-in-telemetry.md). Singleton row.
+Opt-in telemetry — see [`docs/decisions/0006`](decisions/0006-opt-in-telemetry.md). Singleton row.
 
 | Column | Type | Notes |
 |---|---|---|

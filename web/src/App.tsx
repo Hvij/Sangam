@@ -20,6 +20,7 @@ import { RunDetailPage } from '@/features/workflows/RunDetailPage';
 import { PipelineListPage } from '@/features/pipelines/PipelineListPage';
 import { KafkaWizard } from '@/features/pipelines/KafkaWizard';
 import { S3Wizard } from '@/features/pipelines/S3Wizard';
+import { GSheetWizard } from '@/features/pipelines/GSheetWizard';
 import { PipelineDetailPage } from '@/features/pipelines/PipelineDetailPage';
 import { OptimizerPage } from '@/features/optimizer/OptimizerPage';
 import { SlowQueriesPage } from '@/features/queries/SlowQueriesPage';
@@ -122,6 +123,7 @@ function ProtectedRoutes() {
           <Route path="/pipelines" element={<PipelineListPage />} />
           <Route path="/pipelines/new/kafka" element={<KafkaWizard />} />
           <Route path="/pipelines/new/s3" element={<S3Wizard />} />
+          <Route path="/pipelines/new/gsheet" element={<GSheetWizard />} />
           <Route path="/pipelines/:id" element={<PipelineDetailPage />} />
 
           <Route path="/queries" element={<SlowQueriesPage />} />

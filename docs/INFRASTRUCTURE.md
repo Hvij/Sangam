@@ -2,7 +2,7 @@
 
 > Deployment topology, scaling, capacity, disaster recovery, network model. Right-sized for the stated deployment profile.
 
-This document is canonical for *how Sangam runs*. For *why* this shape: [`docs/decisions/0005-no-saas-no-multi-region.md`](docs/decisions/0005-no-saas-no-multi-region.md). For day-2 procedures: [`docs/operator-runbook.md`](docs/operator-runbook.md).
+This document is canonical for *how Sangam runs*. For *why* this shape: [`docs/decisions/0005-no-saas-no-multi-region.md`](decisions/0005-no-saas-no-multi-region.md). For day-2 procedures: [`docs/operator-runbook.md`](operator-runbook.md).
 
 ---
 
@@ -17,7 +17,7 @@ This document is canonical for *how Sangam runs*. For *why* this shape: [`docs/d
 | Operating environment | Self-hosted on customer infrastructure |
 | Distribution | Two Sangam container images + two third-party images, all multi-arch |
 
-If any of these change materially, [`docs/decisions/0005`](docs/decisions/0005-no-saas-no-multi-region.md) must be revisited.
+If any of these change materially, [`docs/decisions/0005`](decisions/0005-no-saas-no-multi-region.md) must be revisited.
 
 ---
 
@@ -75,7 +75,7 @@ flowchart TB
 - TLS termination is **operator-managed** via a reverse proxy (Caddy/Traefik/nginx). Sangam itself speaks plaintext on the docker network. We document the reverse-proxy pattern but do not bundle one — operators have strong preferences and we don't override them.
 - Sangam ↔ ClickHouse: TLS configurable per cluster (required for ClickHouse Cloud).
 - Sangam ↔ Postgres / Temporal: in-network only; TLS-supported via env flags but off by default (docker network is trusted).
-- Outbound: only to user-configured ClickHouse / Kafka / S3 endpoints, and (opt-in) to `telemetry.sangam.dev`. See [`docs/decisions/0006-opt-in-telemetry.md`](docs/decisions/0006-opt-in-telemetry.md).
+- Outbound: only to user-configured ClickHouse / Kafka / S3 endpoints, and (opt-in) to `telemetry.sangam.dev`. See [`docs/decisions/0006-opt-in-telemetry.md`](decisions/0006-opt-in-telemetry.md).
 
 ### 2.3 Volumes
 
@@ -105,7 +105,7 @@ These are *defaults*; the operator scales the VM if their deployment grows.
 
 ## 4. Scaling strategy
 
-**Vertical only.** The architecture deliberately does not support multiple backend replicas (see [`docs/decisions/0005`](docs/decisions/0005-no-saas-no-multi-region.md)). At the target scale this is correct; horizontal scaling would add coordination problems with no demonstrable benefit.
+**Vertical only.** The architecture deliberately does not support multiple backend replicas (see [`docs/decisions/0005`](decisions/0005-no-saas-no-multi-region.md)). At the target scale this is correct; horizontal scaling would add coordination problems with no demonstrable benefit.
 
 | Bottleneck | Vertical mitigation | Indicator to watch |
 |---|---|---|
@@ -149,7 +149,7 @@ docker compose pull && docker compose up -d
 
 - **Migrations are forward-only**, applied automatically at backend boot.
 - A CI test per release runs `docker compose` upgrade from `vN-1` to `vN` against a Postgres snapshot to catch migration regressions.
-- Temporal version bump matrix documented per release in [`docs/operator-runbook.md`](docs/operator-runbook.md) §6.
+- Temporal version bump matrix documented per release in [`docs/operator-runbook.md`](operator-runbook.md) §6.
 
 ---
 
@@ -229,7 +229,7 @@ Right-sized: documented manual procedures, ergonomic CLI, **no automated PITR or
 
 `sangam backup` tarball = `pg_dump(sangam)` + `pg_dump(temporal)` + `pg_dump(temporal_visibility)` + encryption-key fingerprint.
 
-`sangam restore <tar> --encryption-key <key>` — verifies key fingerprint, restores both databases, reconciles Temporal Schedules. Full procedure: [`docs/operator-runbook.md`](docs/operator-runbook.md) §2–§3.
+`sangam restore <tar> --encryption-key <key>` — verifies key fingerprint, restores both databases, reconciles Temporal Schedules. Full procedure: [`docs/operator-runbook.md`](operator-runbook.md) §2–§3.
 
 The encryption key must be backed up **separately and securely**. Without it, encrypted credentials in the dump are unrecoverable.
 
@@ -280,12 +280,12 @@ Any of the above support `_FILE` variants (`SANGAM_<VAR>_FILE=/path`) for Docker
 
 | Decision | Status | ADR |
 |---|---|---|
-| One Docker host, four services | Accepted | [`0005`](docs/decisions/0005-no-saas-no-multi-region.md) |
-| Postgres 18 as single durable store (Sangam + Temporal) | Accepted | [`0002`](docs/decisions/0002-embed-temporal.md) |
-| Embed Temporal as a separate service | Accepted | [`0002`](docs/decisions/0002-embed-temporal.md) |
-| Multi-arch images via buildx | Accepted | [`0001`](docs/decisions/0001-stack-selection.md) |
-| Two-container distribution (backend + nginx-served SPA) | Accepted (vs. embedded SPA) | [`0001`](docs/decisions/0001-stack-selection.md) |
-| No Kubernetes / Helm chart for Phase 1 | Accepted | [`0005`](docs/decisions/0005-no-saas-no-multi-region.md) |
-| Vertical scaling only | Accepted | [`0005`](docs/decisions/0005-no-saas-no-multi-region.md) |
+| One Docker host, four services | Accepted | [`0005`](decisions/0005-no-saas-no-multi-region.md) |
+| Postgres 18 as single durable store (Sangam + Temporal) | Accepted | [`0002`](decisions/0002-embed-temporal.md) |
+| Embed Temporal as a separate service | Accepted | [`0002`](decisions/0002-embed-temporal.md) |
+| Multi-arch images via buildx | Accepted | [`0001`](decisions/0001-stack-selection.md) |
+| Two-container distribution (backend + nginx-served SPA) | Accepted (vs. embedded SPA) | [`0001`](decisions/0001-stack-selection.md) |
+| No Kubernetes / Helm chart for Phase 1 | Accepted | [`0005`](decisions/0005-no-saas-no-multi-region.md) |
+| Vertical scaling only | Accepted | [`0005`](decisions/0005-no-saas-no-multi-region.md) |
 | No bundled Prometheus / Grafana | Accepted | this doc §8 |
 | Operator-managed TLS termination | Accepted | this doc §2.2 |

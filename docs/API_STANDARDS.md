@@ -6,7 +6,7 @@
 |---|---|
 | Spec file | `backend/api/openapi.yaml` (code-adjacent, drives codegen) |
 | Endpoint enumeration | `backend/api/openapi.yaml` (authoritative) |
-| Why OpenAPI is mandatory | [`docs/decisions/0004-openapi-source-of-truth.md`](docs/decisions/0004-openapi-source-of-truth.md) |
+| Why OpenAPI is mandatory | [`docs/decisions/0004-openapi-source-of-truth.md`](decisions/0004-openapi-source-of-truth.md) |
 
 ---
 
@@ -232,7 +232,7 @@ backend/api/openapi.yaml
 4. `oapi-codegen --validate` (schema lint).
 5. `tsc --noEmit` against the generated TS client.
 
-A failure on any step blocks the PR. See [`docs/decisions/0004-openapi-source-of-truth.md`](docs/decisions/0004-openapi-source-of-truth.md).
+A failure on any step blocks the PR. See [`docs/decisions/0004-openapi-source-of-truth.md`](decisions/0004-openapi-source-of-truth.md).
 
 ---
 

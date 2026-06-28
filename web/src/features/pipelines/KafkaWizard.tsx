@@ -38,6 +38,14 @@ export function KafkaWizard() {
   const [useReplacing, setUseReplacing] = useState(true);
   const [orderBy, setOrderBy] = useState('');
   const [partitionBy, setPartitionBy] = useState(''); // empty = no partition (default)
+  const [consumerGroup, setConsumerGroup] = useState('');
+  const [engineSettingsText, setEngineSettingsText] = useState(
+    `# Optional Kafka engine settings (key = value, one per line)
+# kafka_num_consumers = 1
+# kafka_skip_broken_messages = 0
+# kafka_max_block_size = 65536`,
+  );
+  const [engineSettingsOpen, setEngineSettingsOpen] = useState(false);
 
   const brokers = useQuery({ queryKey: ['kafka-brokers'], queryFn: () => api.listKafkaBrokers() });
   const topics = useQuery({
@@ -81,10 +89,12 @@ export function KafkaWizard() {
     setError(null);
     setSubmitting(true);
     try {
+      const engineSettings = parseEngineSettings(engineSettingsText);
       const res = await api.createKafkaPipeline({
         pipeline_name: pipelineName,
         bootstrap_servers: brokers.data?.items.find((b) => b.id === brokerId)?.bootstrap_servers || '',
         topic,
+        ...(consumerGroup ? { consumer_group: consumerGroup } : {}),
         kafka_engine_db: kafkaEngineDB,
         mv_db: mvDB,
         target_database: targetDatabase,
@@ -97,6 +107,7 @@ export function KafkaWizard() {
         // Empty ORDER BY means "no primary key" → tuple() (every column stays Nullable).
         order_by: orderBy || 'tuple()',
         partition_by: partitionBy,
+        ...(Object.keys(engineSettings).length > 0 ? { engine_settings: engineSettings } : {}),
       });
       navigate(`/pipelines/${res.pipeline.id}`);
     } catch (e) {
@@ -252,6 +263,33 @@ export function KafkaWizard() {
             </label>
           </FormRow>
 
+          <FormRow label="Consumer group (optional)">
+            <input
+              className="sg-input"
+              value={consumerGroup}
+              onChange={(e) => setConsumerGroup(e.target.value)}
+              placeholder={`sangam_${pipelineName || 'pipeline_name'}`}
+            />
+          </FormRow>
+
+          <details
+            open={engineSettingsOpen}
+            onToggle={(e) => setEngineSettingsOpen((e.target as HTMLDetailsElement).open)}
+            style={{ marginBottom: 12 }}
+          >
+            <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>
+              Advanced: Kafka engine settings
+            </summary>
+            <textarea
+              className="sg-input"
+              value={engineSettingsText}
+              onChange={(e) => setEngineSettingsText(e.target.value)}
+              rows={8}
+              spellCheck={false}
+              style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, width: '100%' }}
+            />
+          </details>
+
           {jsonMode ? (
             <div style={{ marginTop: 14, padding: 12, background: 'var(--bg-subtle)', borderRadius: 8 }}>
               <strong>JSON mode detected.</strong> The pipeline will store the raw payload as a String column plus
@@ -281,6 +319,15 @@ export function KafkaWizard() {
           <ReviewLine label="Materialized view" value={`${mvDB}.${pipelineName}`} />
           <ReviewLine label="Target table" value={`${targetDatabase}.${targetTable}`} />
           <ReviewLine label="Topic" value={topic} />
+          <ReviewLine label="Consumer group" value={consumerGroup || `sangam_${pipelineName}`} />
+          {Object.keys(parseEngineSettings(engineSettingsText)).length > 0 && (
+            <ReviewLine
+              label="Engine settings"
+              value={Object.entries(parseEngineSettings(engineSettingsText))
+                .map(([k, v]) => `${k} = ${v}`)
+                .join(', ')}
+            />
+          )}
           <ReviewLine label="Primary key / ORDER BY" value={jsonMode ? 'event_time' : orderBy || '(none — all Nullable)'} />
           <ReviewLine label="Event-time / dedup" value={eventTimeColumn || '(none)'} />
           <ReviewLine label="Partition" value={partitionBy || '(none)'} />
@@ -298,6 +345,20 @@ export function KafkaWizard() {
 }
 
 // pickEventTime guesses a sensible event-time column from a sampled schema.
+function parseEngineSettings(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const value = trimmed.slice(eq + 1).trim();
+    if (key) out[key] = value;
+  }
+  return out;
+}
+
 function pickEventTime(schema: KafkaInferredField[]): string {
   return (
     schema.find((f) => f.name === 'event_time')?.name ??

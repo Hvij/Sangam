@@ -13,5 +13,7 @@ func registerWorkers(workers *river.Workers, deps Deps) {
 	river.AddWorker(workers, &WorkflowRunWorker{Deps: deps})
 	river.AddWorker(workers, &KafkaDriftCheckWorker{Deps: deps})
 	river.AddWorker(workers, &S3RefreshWorker{Deps: deps})
+	river.AddWorker(workers, &GSheetRefreshWorker{Deps: deps})
 	river.AddWorker(workers, &OptimizerScanWorker{Deps: deps})
+	river.AddWorker(workers, &DiskMonitorWorker{Deps: deps})
 }

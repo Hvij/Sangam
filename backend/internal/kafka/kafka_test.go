@@ -148,20 +148,54 @@ func TestGeneratePlanOptionalPartition(t *testing.T) {
 	}
 }
 
-// TestGeneratePlanEngineSettings: the Kafka engine keeps only essential settings plus
-// best_effort datetime parsing — no consumer tuning.
+// TestGeneratePlanEngineSettings: without custom settings the Kafka engine keeps only
+// required settings plus best_effort datetime parsing — no consumer tuning.
 func TestGeneratePlanEngineSettings(t *testing.T) {
-	eng := GeneratePlan(DDLInput{
+	base := DDLInput{
 		PipelineName: "p", Bootstrap: "b:9092", Topic: "t",
 		TargetDatabase: "db", TargetTable: "p",
 		Schema: []InferredField{{Name: "id", Type: "Int64"}},
-	}).KafkaEngineSQL
+	}
+	eng := GeneratePlan(base).KafkaEngineSQL
 	if !strings.Contains(eng, "date_time_input_format = 'best_effort'") {
 		t.Fatalf("engine must enable best_effort datetime parsing:\n%s", eng)
 	}
 	for _, banned := range []string{"kafka_num_consumers", "kafka_max_block_size", "kafka_skip_broken_messages"} {
 		if strings.Contains(eng, banned) {
-			t.Fatalf("engine must not set %s (leave at default):\n%s", banned, eng)
+			t.Fatalf("engine must not set %s without custom settings:\n%s", banned, eng)
+		}
+	}
+
+	withCustom := GeneratePlan(DDLInput{
+		PipelineName: "p", Bootstrap: "b:9092", Topic: "t",
+		TargetDatabase: "db", TargetTable: "p",
+		Schema: []InferredField{{Name: "id", Type: "Int64"}},
+		EngineSettings: map[string]string{
+			"kafka_num_consumers":        "2",
+			"kafka_max_block_size":       "32768",
+			"kafka_skip_broken_messages": "1",
+		},
+	}).KafkaEngineSQL
+	for _, want := range []string{"kafka_num_consumers = 2", "kafka_max_block_size = 32768", "kafka_skip_broken_messages = 1"} {
+		if !strings.Contains(withCustom, want) {
+			t.Fatalf("custom settings should appear in engine DDL; missing %q:\n%s", want, withCustom)
+		}
+	}
+}
+
+func TestGeneratePlanCustomEngineSettings(t *testing.T) {
+	eng := GeneratePlan(DDLInput{
+		PipelineName: "p", Bootstrap: "b:9092", Topic: "t",
+		TargetDatabase: "db", TargetTable: "p",
+		Schema: []InferredField{{Name: "id", Type: "Int64"}},
+		EngineSettings: map[string]string{
+			"kafka_num_consumers":        "4",
+			"kafka_skip_broken_messages": "1",
+		},
+	}).KafkaEngineSQL
+	for _, want := range []string{"kafka_num_consumers = 4", "kafka_skip_broken_messages = 1"} {
+		if !strings.Contains(eng, want) {
+			t.Fatalf("expected %q in KafkaEngineSQL:\n%s", want, eng)
 		}
 	}
 }

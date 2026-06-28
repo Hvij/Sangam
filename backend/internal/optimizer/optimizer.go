@@ -1,11 +1,12 @@
 // Package optimizer runs deterministic checks against the live ClickHouse cluster
 // and emits Findings with suggested ALTER statements.
 //
-// Phase 1 ships four probes (the remainder slot in as additional Run() methods):
+// Phase 1 ships five probes:
 //   - too_many_parts: any partition with > 300 active parts
 //   - low_cardinality_candidate: String column with low distinct count
 //   - nullable_unused: Nullable column that is never null
 //   - missing_codec: large String/text column without a compression codec
+//   - high_resource_query: queries in query_log exceeding memory/duration/read/CPU thresholds
 package optimizer
 
 import (
@@ -15,6 +16,7 @@ import (
 
 	"github.com/sangam/sangam/backend/internal/ch"
 	"github.com/sangam/sangam/backend/internal/jobs"
+	"github.com/sangam/sangam/backend/internal/optimizer/queryworkload"
 	"github.com/sangam/sangam/backend/internal/store"
 	"github.com/sangam/sangam/backend/internal/ulid"
 )
@@ -34,6 +36,7 @@ func RunScan(ctx context.Context, deps jobs.Deps, args jobs.OptimizerScanArgs) e
 		lowCardinalityCandidateProbe{},
 		nullableUnusedProbe{},
 		missingCodecProbe{},
+		highResourceQueryProbe{},
 	}
 	count := 0
 	for _, p := range probes {
@@ -74,10 +77,10 @@ ORDER BY parts DESC`, 100)
 	var out []store.OptimizerFinding
 	for _, r := range rows {
 		out = append(out, store.OptimizerFinding{
-			Database: asString(r["database"]),
-			Table:    asString(r["table"]),
+			Database:  asString(r["database"]),
+			Table:     asString(r["table"]),
 			CheckName: "too_many_parts",
-			Severity: "warn",
+			Severity:  "warn",
 			Description: fmt.Sprintf("partition %v has %v active parts (>300). Consider OPTIMIZE or larger inserts.",
 				r["partition"], r["parts"]),
 			SuggestedAlterSQL: fmt.Sprintf("OPTIMIZE TABLE `%s`.`%s` PARTITION %v FINAL",
@@ -102,11 +105,11 @@ WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 	var out []store.OptimizerFinding
 	for _, r := range rows {
 		out = append(out, store.OptimizerFinding{
-			Database: asString(r["database"]),
-			Table:    asString(r["table"]),
-			Column:   asString(r["name"]),
-			CheckName: "low_cardinality_candidate",
-			Severity: "info",
+			Database:    asString(r["database"]),
+			Table:       asString(r["table"]),
+			Column:      asString(r["name"]),
+			CheckName:   "low_cardinality_candidate",
+			Severity:    "info",
 			Description: "Large String column. Verify uniq(column) << count() and convert to LowCardinality for big compression wins.",
 			SuggestedAlterSQL: fmt.Sprintf("ALTER TABLE `%s`.`%s` MODIFY COLUMN `%s` LowCardinality(String)",
 				asString(r["database"]), asString(r["table"]), asString(r["name"])),
@@ -135,14 +138,14 @@ LIMIT 200`, 200)
 		inner := asString(r["type"])
 		// strip Nullable(...) to inner type
 		if len(inner) >= len("Nullable()") {
-			inner = inner[len("Nullable("):len(inner)-1]
+			inner = inner[len("Nullable(") : len(inner)-1]
 		}
 		out = append(out, store.OptimizerFinding{
-			Database:  db,
-			Table:     tbl,
-			Column:    col,
-			CheckName: "nullable_unused",
-			Severity:  "info",
+			Database:    db,
+			Table:       tbl,
+			Column:      col,
+			CheckName:   "nullable_unused",
+			Severity:    "info",
 			Description: "Nullable column — if column is never null, dropping the null mask reduces size by ~8 bytes/row.",
 			SuggestedAlterSQL: fmt.Sprintf("ALTER TABLE `%s`.`%s` MODIFY COLUMN `%s` %s",
 				db, tbl, col, inner),
@@ -170,14 +173,20 @@ WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 		col := asString(r["name"])
 		out = append(out, store.OptimizerFinding{
 			Database: db, Table: tbl, Column: col,
-			CheckName: "missing_codec",
-			Severity:  "info",
+			CheckName:   "missing_codec",
+			Severity:    "info",
 			Description: "Large column without an explicit compression codec — ZSTD typically yields significant savings.",
 			SuggestedAlterSQL: fmt.Sprintf("ALTER TABLE `%s`.`%s` MODIFY COLUMN `%s` %s CODEC(ZSTD(3))",
 				db, tbl, col, asString(r["type"])),
 		})
 	}
 	return out, nil
+}
+
+type highResourceQueryProbe struct{}
+
+func (highResourceQueryProbe) Run(ctx context.Context, client *ch.Client) ([]store.OptimizerFinding, error) {
+	return queryworkload.Run(ctx, client)
 }
 
 func asString(v any) string {

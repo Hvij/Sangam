@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	kafkago "github.com/segmentio/kafka-go"
 )
@@ -382,8 +383,33 @@ type DDLInput struct {
 	OrderBy          string          `json:"order_by"`
 	EventTimeColumn  string          `json:"event_time_column"`
 	EventTimeDefault string          `json:"event_time_default"` // e.g. now64(3, 'Asia/Kolkata'); empty = no default
-	UseReplacing     bool            `json:"use_replacing"`
-	PartitionBy      string          `json:"partition_by"` // partition expression; empty = no partition (default)
+	UseReplacing     bool              `json:"use_replacing"`
+	PartitionBy      string            `json:"partition_by"` // partition expression; empty = no partition (default)
+	EngineSettings   map[string]string `json:"engine_settings,omitempty"`
+}
+
+// allowedOptionalEngineSettings is the user-editable Kafka engine SETTINGS allowlist.
+// Required settings (broker, topic, group, format, datetime) are always set by Sangam.
+var allowedOptionalEngineSettings = []string{
+	"kafka_num_consumers",
+	"kafka_max_block_size",
+	"kafka_skip_broken_messages",
+	"kafka_poll_timeout_ms",
+	"kafka_flush_interval_ms",
+	"kafka_handle_error_mode",
+	"kafka_commit_every_batch",
+	"kafka_thread_per_consumer",
+	"kafka_auto_offset_reset",
+}
+
+var numericEngineSettings = map[string]bool{
+	"kafka_num_consumers":        true,
+	"kafka_max_block_size":       true,
+	"kafka_skip_broken_messages": true,
+	"kafka_poll_timeout_ms":      true,
+	"kafka_flush_interval_ms":    true,
+	"kafka_commit_every_batch":   true,
+	"kafka_thread_per_consumer":  true,
 }
 
 // GeneratePlan emits the three CREATE statements.
@@ -444,20 +470,12 @@ func GeneratePlan(in DDLInput) DDLPlan {
 	mvName := fmt.Sprintf("%s.%s", quoteIdent(mvdb), quoteIdent(in.PipelineName))
 	target := fmt.Sprintf("%s.%s", quoteIdent(in.TargetDatabase), quoteIdent(in.TargetTable))
 
-	// Engine settings are kept minimal: only what's required, plus best_effort datetime
-	// parsing so ISO timestamps with/without timezone (e.g. 2026-05-10T10:20:53.000Z or
-	// 2026-06-03T13:20:50.832) load into DateTime64. Consumer tuning (num_consumers,
-	// block size, skip_broken_messages) is left at ClickHouse defaults.
 	kafkaEngineSQL := fmt.Sprintf(
 		"CREATE TABLE IF NOT EXISTS %s\n(\n%s\n)\n"+
 			"ENGINE = Kafka\n"+
 			"SETTINGS\n"+
-			"  kafka_broker_list = '%s',\n"+
-			"  kafka_topic_list = '%s',\n"+
-			"  kafka_group_name = '%s',\n"+
-			"  kafka_format = 'JSONEachRow',\n"+
-			"  date_time_input_format = 'best_effort'",
-		kafkaTable, engineCols, escapeSingle(in.Bootstrap), escapeSingle(in.Topic), escapeSingle(in.ConsumerGroup),
+			"%s",
+		kafkaTable, engineCols, strings.Join(buildEngineSettings(in), ",\n"),
 	)
 
 	engine := "MergeTree"
@@ -613,4 +631,59 @@ func quoteIdent(s string) string {
 
 func escapeSingle(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
+}
+
+// buildEngineSettings merges Sangam-required Kafka engine settings with optional
+// user-supplied values from the allowlist. Unknown keys and invalid numeric values
+// are silently skipped; required keys cannot be overridden.
+func buildEngineSettings(in DDLInput) []string {
+	allowed := make(map[string]struct{}, len(allowedOptionalEngineSettings))
+	for _, k := range allowedOptionalEngineSettings {
+		allowed[k] = struct{}{}
+	}
+
+	optional := make(map[string]string)
+	for k, v := range in.EngineSettings {
+		if _, ok := allowed[k]; !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if numericEngineSettings[k] && !isValidNumericSetting(v) {
+			continue
+		}
+		optional[k] = v
+	}
+
+	lines := []string{
+		fmt.Sprintf("  kafka_broker_list = '%s'", escapeSingle(in.Bootstrap)),
+		fmt.Sprintf("  kafka_topic_list = '%s'", escapeSingle(in.Topic)),
+		fmt.Sprintf("  kafka_group_name = '%s'", escapeSingle(in.ConsumerGroup)),
+		"  kafka_format = 'JSONEachRow'",
+		"  date_time_input_format = 'best_effort'",
+	}
+	for _, k := range allowedOptionalEngineSettings {
+		if v, ok := optional[k]; ok {
+			if numericEngineSettings[k] {
+				lines = append(lines, fmt.Sprintf("  %s = %s", k, v))
+			} else {
+				lines = append(lines, fmt.Sprintf("  %s = '%s'", k, escapeSingle(v)))
+			}
+		}
+	}
+	return lines
+}
+
+func isValidNumericSetting(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, r := range v {
+		if !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }

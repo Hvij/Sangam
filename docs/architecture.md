@@ -6,25 +6,25 @@ Sangam is a self-hosted, open-source control plane for **standalone, replicated,
 
 | Concern | Where |
 |---|---|
-| Why this shape (right-sizing, dropped SaaS requirements) | [`docs/decisions/0005-no-saas-no-multi-region.md`](docs/decisions/0005-no-saas-no-multi-region.md) |
-| Stack rationale | [`docs/decisions/0001-stack-selection.md`](docs/decisions/0001-stack-selection.md) |
-| Workflow engine choice | [`docs/decisions/0002-embed-temporal.md`](docs/decisions/0002-embed-temporal.md) |
-| Multi-cluster primitive | [`docs/decisions/0003-multi-cluster-first-class.md`](docs/decisions/0003-multi-cluster-first-class.md) |
-| Deeper domain detail | [`docs/architecture.md`](docs/architecture.md) |
-| What we're building (Phase 1) | [`docs/phase-1.md`](docs/phase-1.md) |
-| UI specifics | [`docs/ui-spec.md`](docs/ui-spec.md) |
+| Why this shape (right-sizing, dropped SaaS requirements) | [`docs/decisions/0005-no-saas-no-multi-region.md`](decisions/0005-no-saas-no-multi-region.md) |
+| Stack rationale | [`docs/decisions/0001-stack-selection.md`](decisions/0001-stack-selection.md) |
+| Workflow engine choice | [`docs/decisions/0002-embed-temporal.md`](decisions/0002-embed-temporal.md) |
+| Multi-cluster primitive | [`docs/decisions/0003-multi-cluster-first-class.md`](decisions/0003-multi-cluster-first-class.md) |
+| Deeper domain detail | [`docs/architecture.md`](architecture.md) |
+| What we're building (Phase 1) | [`docs/phase-1.md`](phase-1.md) |
+| UI specifics | [`docs/ui-spec.md`](ui-spec.md) |
 | Infrastructure & deployment | [`INFRASTRUCTURE.md`](INFRASTRUCTURE.md) |
 | Security model | [`SECURITY.md`](SECURITY.md) |
 | API standards | [`API_STANDARDS.md`](API_STANDARDS.md) |
 | Postgres schema, event schemas | [`DATA_MODEL.md`](DATA_MODEL.md) |
 | Logs / metrics / traces / SLOs | [`OBSERVABILITY.md`](OBSERVABILITY.md) |
-| Phased plan + live build status | [`roadmap.md`](roadmap.md), [`progress/`](progress/) |
+| Phased plan + live build status | [`roadmap.md`](roadmap.md), [`../TODO.md`](../TODO.md), [`features/`](features/README.md) |
 
 ---
 
 ## 1. Sizing assumption (load-bearing)
 
-This architecture is sized for **1–10 ClickHouse footprints per install and <50 users total**, self-hosted as OSS via Docker Compose. The following are **explicit non-goals**: multi-region replication of Sangam, multi-tenant central control plane, microservice extraction, cell-based topology, plugin/connector SDK, horizontal Sangam scaling, HA Postgres with automated failover, compliance certifications. See [`docs/decisions/0005`](docs/decisions/0005-no-saas-no-multi-region.md).
+This architecture is sized for **1–10 ClickHouse footprints per install and <50 users total**, self-hosted as OSS via Docker Compose. The following are **explicit non-goals**: multi-region replication of Sangam, multi-tenant central control plane, microservice extraction, cell-based topology, plugin/connector SDK, horizontal Sangam scaling, HA Postgres with automated failover, compliance certifications. See [`docs/decisions/0005`](decisions/0005-no-saas-no-multi-region.md).
 
 The genuine hard problem at this scale is a **clean uniform abstraction over heterogeneous ClickHouse targets**, not horizontal scale.
 
@@ -116,16 +116,16 @@ flowchart TB
   Jobs -.->|periodic| Clusters
 ```
 
-**Dependency direction** is enforced by an import-graph fitness test in CI: `cmd → api/ws/jobs/temporalw → domain → platform`. The `api` layer never imports `store` directly — it goes through a domain module. See [`docs/architecture.md`](docs/architecture.md) §2 for the full module table.
+**Dependency direction** is enforced by an import-graph fitness test in CI: `cmd → api/ws/jobs/temporalw → domain → platform`. The `api` layer never imports `store` directly — it goes through a domain module. See [`docs/architecture.md`](architecture.md) §2 for the full module table.
 
 ---
 
 ## 4. The multi-cluster primitive
 
-The single most important architectural primitive. Per [`docs/decisions/0003-multi-cluster-first-class.md`](docs/decisions/0003-multi-cluster-first-class.md):
+The single most important architectural primitive. Per [`docs/decisions/0003-multi-cluster-first-class.md`](decisions/0003-multi-cluster-first-class.md):
 
 - **`cluster_id` is the leading dimension** on every domain entity.
-- **Capability probes** (see [`docs/clickhouse-capability-matrix.md`](docs/clickhouse-capability-matrix.md)) run at registration, on a 24h River schedule, and on demand.
+- **Capability probes** (see [`docs/clickhouse-capability-matrix.md`](clickhouse-capability-matrix.md)) run at registration, on a 24h River schedule, and on demand.
 - **All DDL generation reads `cluster_capabilities`**, never `flavor`.
 - **Per-cluster connection pools** (system + sandbox) with lazy init and idle close.
 - **Per-cluster Temporal task queues** (`sangam-<cluster_id>`) prevent starvation across clusters.
@@ -348,7 +348,7 @@ sequenceDiagram
 ## 6. Key contracts
 
 ### 6.1 API
-- REST under `/api/v1`, OpenAPI 3.1 spec is the source of truth, CI-enforced (see [`API_STANDARDS.md`](API_STANDARDS.md) and [`docs/decisions/0004-openapi-source-of-truth.md`](docs/decisions/0004-openapi-source-of-truth.md)).
+- REST under `/api/v1`, OpenAPI 3.1 spec is the source of truth, CI-enforced (see [`API_STANDARDS.md`](API_STANDARDS.md) and [`docs/decisions/0004-openapi-source-of-truth.md`](decisions/0004-openapi-source-of-truth.md)).
 - Cluster scoping via `X-Sangam-Cluster: <ulid>` header or session default; resolved by middleware.
 - Errors are RFC 7807 `Problem` objects; every response carries a `Request-Id` (ULID).
 - WebSocket channels under `/ws/<channel>/<cluster_id>/<resource_id>`.
@@ -359,7 +359,7 @@ sequenceDiagram
 - ClickHouse data is never duplicated to Postgres — live reads from `system.*`.
 
 ### 6.3 Workflow DSL
-- YAML compiles to Temporal workflow + activities. Full spec in [`docs/workflows-dsl.md`](docs/workflows-dsl.md). Five canonical examples + golden test corpus protect against compiler regressions.
+- YAML compiles to Temporal workflow + activities. Full spec in [`docs/workflows-dsl.md`](workflows-dsl.md). Five canonical examples + golden test corpus protect against compiler regressions.
 
 ### 6.4 Events (internal)
 - **Temporal signals** for workflow lifecycle.
@@ -405,7 +405,7 @@ Empty cells are not allowed by the import-graph fitness test.
 
 ## 9. What's *not* in this architecture
 
-Per [`docs/decisions/0005-no-saas-no-multi-region.md`](docs/decisions/0005-no-saas-no-multi-region.md):
+Per [`docs/decisions/0005-no-saas-no-multi-region.md`](decisions/0005-no-saas-no-multi-region.md):
 
 - No managed SaaS, no central Sangam control plane.
 - No multi-region replication of Sangam itself.

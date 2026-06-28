@@ -2,7 +2,7 @@
 
 > Canonical security document. Threat model, authentication, authorisation, secrets, encryption, sandboxing, transport security, dependency hygiene, vulnerability response.
 
-Right-sized for the stated deployment profile (self-hosted OSS, internal use, no compliance regime — see [`docs/decisions/0005-no-saas-no-multi-region.md`](docs/decisions/0005-no-saas-no-multi-region.md)). Sangam aims for sound defaults that a security-conscious operator can deploy as-is, plus the levers needed to deploy into a stricter environment.
+Right-sized for the stated deployment profile (self-hosted OSS, internal use, no compliance regime — see [`docs/decisions/0005-no-saas-no-multi-region.md`](decisions/0005-no-saas-no-multi-region.md)). Sangam aims for sound defaults that a security-conscious operator can deploy as-is, plus the levers needed to deploy into a stricter environment.
 
 ---
 
@@ -34,7 +34,7 @@ Right-sized for the stated deployment profile (self-hosted OSS, internal use, no
 
 ### 1.3 Explicit non-goals (deployment profile)
 
-- SOC 2 / GDPR / HIPAA *certifications*. Compliant deployments are possible; a certified product is not a goal. See [`docs/decisions/0005`](docs/decisions/0005-no-saas-no-multi-region.md).
+- SOC 2 / GDPR / HIPAA *certifications*. Compliant deployments are possible; a certified product is not a goal. See [`docs/decisions/0005`](decisions/0005-no-saas-no-multi-region.md).
 - HSM-backed key custody. The encryption key lives in `.env` (or Docker secrets file). Operators who need HSM can mount a secret file from their own KMS-integrated tool.
 - Per-user mTLS to ClickHouse. Not on the roadmap.
 
@@ -164,7 +164,7 @@ Retention: documented as "operator's choice" with a default of 365-day daily par
 3. Operator runs `sangam reencrypt-credentials` (admin CLI) to re-write all encrypted columns under the new key.
 4. Operator removes `SANGAM_ENCRYPTION_KEY_PREVIOUS`, restarts.
 
-Full runbook: [`docs/operator-runbook.md`](docs/operator-runbook.md) §4.
+Full runbook: [`docs/operator-runbook.md`](operator-runbook.md) §4.
 
 ### 5.4 Redaction
 
@@ -281,7 +281,7 @@ Implemented as token-bucket in-memory (no Redis needed at this scale).
 - **Dependabot** weekly for Go modules and npm packages.
 - **Renovate** as a fallback / configurable scheduler.
 - **SBOM** generated per release with `syft` (SPDX format), attached to the GitHub release.
-- **Image signing** with `cosign` keyless (Sigstore) for every published image; verification documented in [`docs/operator-runbook.md`](docs/operator-runbook.md).
+- **Image signing** with `cosign` keyless (Sigstore) for every published image; verification documented in [`docs/operator-runbook.md`](operator-runbook.md).
 - **No CGo dependencies** (enforced; breaks multi-arch and increases the attack surface).
 - **Vendoring policy**: not vendored; `go.sum` checked in; `go mod tidy` enforced by CI.
 
@@ -304,7 +304,7 @@ Implemented as token-bucket in-memory (no Redis needed at this scale).
 
 ## 10. Hardening checklist (for the operator)
 
-Documented and linked from [`docs/operator-runbook.md`](docs/operator-runbook.md):
+Documented and linked from [`docs/operator-runbook.md`](operator-runbook.md):
 
 - [ ] Place Sangam behind a reverse proxy with TLS termination; force HTTPS.
 - [ ] Use a strong, unique `SANGAM_ENCRYPTION_KEY` (`openssl rand -base64 32`).
