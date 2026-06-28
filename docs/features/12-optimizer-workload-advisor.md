@@ -26,9 +26,9 @@ Not started. Builds on #11.
 
 ## References
 
-- docs/phase-1.md §8
+ §8
 - CLAUDE.md §5.6 (query-id tagging)
 
 ---
 
-_Spec for [issue #12](https://github.com/Hvij/Sangam/issues/12). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #12](https://github.com/Hvij/Sangam/issues/12). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

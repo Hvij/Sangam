@@ -69,8 +69,8 @@ Not started as a unified engine. Per-source drift logic is partial inside Kafka 
 ## References
 
 - docs/data-ingestion-and-schema-evolution.md (reference design)
-- docs/phase-1.md §6.2/§7.2
+ §6.2/§7.2
 
 ---
 
-_Spec for [issue #8](https://github.com/Hvij/Sangam/issues/8). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #8](https://github.com/Hvij/Sangam/issues/8). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

@@ -29,6 +29,8 @@ export function S3Wizard() {
   const [targetTable, setTargetTable] = useState('');
   const [orderBy, setOrderBy] = useState('tuple()');
   const [partitionExpr, setPartitionExpr] = useState('');
+  const [upsertStrategy, setUpsertStrategy] = useState<'append-only' | 'replace-by-pk' | 'replace-by-date-range'>('append-only');
+  const [refreshMin, setRefreshMin] = useState(60);
 
   const buckets = useQuery({ queryKey: ['s3-buckets'], queryFn: () => api.listS3Buckets() });
 
@@ -70,6 +72,8 @@ export function S3Wizard() {
         partition_expr: partitionExpr,
         schema: preview?.columns || [],
         json_mode: preview?.json_mode || false,
+        upsert_strategy: upsertStrategy,
+        refresh_interval_min: refreshMin,
       });
       navigate(`/pipelines/${res.pipeline.id}`);
     } catch (e) {
@@ -192,6 +196,22 @@ export function S3Wizard() {
               <FormRow label="PARTITION BY (optional)"><input className="sg-input" value={partitionExpr} onChange={(e) => setPartitionExpr(e.target.value)} placeholder="toYYYYMM(transactional_date)" /></FormRow>
             </>
           )}
+          <FormRow label="Upsert strategy">
+            <select className="sg-input" value={upsertStrategy} onChange={(e) => setUpsertStrategy(e.target.value as typeof upsertStrategy)}>
+              <option value="append-only">Append-only</option>
+              <option value="replace-by-pk">Replace by primary key</option>
+              <option value="replace-by-date-range">Replace by date range</option>
+            </select>
+          </FormRow>
+          <FormRow label="Refresh interval (minutes)">
+            <input
+              className="sg-input"
+              type="number"
+              min={1}
+              value={refreshMin}
+              onChange={(e) => setRefreshMin(Number(e.target.value) || 60)}
+            />
+          </FormRow>
           <PrevNextRow onPrev={() => setStep(3)} onNext={() => setStep(5)} canNext={!!pipelineName && (mode === 'view' || !!targetTable)} />
         </Card>
       )}
@@ -205,6 +225,8 @@ export function S3Wizard() {
           <ReviewLine label="Mode" value={mode === 'view' ? `VIEW ${viewDB}.${pipelineName}` : `TABLE ${sinkDB}.${targetTable}`} />
           <ReviewLine label="Credentials" value={accessKeyID ? 'static (this pipeline)' : 'IAM / instance role'} />
           <ReviewLine label="JSON mode" value={preview?.json_mode ? 'yes' : 'no'} />
+          <ReviewLine label="Upsert strategy" value={upsertStrategy} />
+          <ReviewLine label="Refresh" value={`every ${refreshMin} min`} />
           <div style={{ marginTop: 16, display: 'flex', gap: 8 }}>
             <Btn variant="ghost" onClick={() => setStep(4)}>Back</Btn>
             <Btn variant="primary" onClick={submit}>Create pipeline</Btn>

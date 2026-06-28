@@ -27,9 +27,9 @@ Audit middleware + list endpoint exist; INSERT-only grant and secret redaction u
 
 ## References
 
-- docs/phase-1.md §8
-- docs/SECURITY.md
+ §8
+
 
 ---
 
-_Spec for [issue #16](https://github.com/Hvij/Sangam/issues/16). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #16](https://github.com/Hvij/Sangam/issues/16). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

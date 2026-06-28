@@ -1,6 +1,6 @@
 # 01 · Auth Slice B: API tokens (bearer) + CSRF double-submit
 
-> **Status:** 🟡 partial  ·  **Phase:** Phase 1  ·  **Area:** both  ·  **Issue:** [#1](https://github.com/Hvij/Sangam/issues/1)
+> **Status:** 🟢 done  ·  **Phase:** Phase 1  ·  **Area:** both  ·  **Issue:** [#1](https://github.com/Hvij/Sangam/issues/1)
 
 Finish authentication: bearer API tokens for non-browser clients and CSRF double-submit for cookie sessions. The env-only admin model, sessions, RBAC, throttling, and audit-actor attribution are done and live-verified.
 
@@ -32,10 +32,10 @@ Core done & live-verified (2026-06-03): env-only admin via `Provider` chain (no 
 
 ## References
 
-- docs/phase-1.md §2.2
+ §2.2
 - CLAUDE.md §2.1 (admin credential model)
-- docs/SECURITY.md
+
 
 ---
 
-_Spec for [issue #1](https://github.com/Hvij/Sangam/issues/1). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #1](https://github.com/Hvij/Sangam/issues/1). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

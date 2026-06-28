@@ -10,21 +10,25 @@ import (
 	"github.com/sangam/sangam/backend/internal/ch"
 	"github.com/sangam/sangam/backend/internal/config"
 	"github.com/sangam/sangam/backend/internal/jobs"
+	"github.com/sangam/sangam/backend/internal/obs"
 	"github.com/sangam/sangam/backend/internal/store"
 	"github.com/sangam/sangam/backend/internal/ws"
 )
 
 // NewRouter builds the HTTP router.
-func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, jobClient *jobs.Client) http.Handler {
+func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, jobClient *jobs.Client, metrics *obs.Metrics) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RealIP)
+	if metrics != nil {
+		r.Use(metrics.HTTPMiddleware)
+	}
 	r.Use(RequestID)
 	r.Use(AuditMiddleware(db))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Content-Type", "X-Request-Id"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Request-Id", "X-CSRF-Token"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
@@ -46,11 +50,16 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 	kafkaH := &KafkaBrokersHandlers{DB: db, CHManager: chMgr}
 	s3H := &S3BucketsHandlers{DB: db, CHManager: chMgr}
 	gsheetH := &GoogleSheetsHandlers{DB: db, CHManager: chMgr}
+	tokenH := &APITokenHandlers{DB: db}
+	systemH := &SystemHandlers{EncryptionKey: cfg.EncryptionKey}
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	if metrics != nil {
+		r.Handle("/metrics", metrics.Handler())
+	}
 	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
 		if err := db.Pool().Ping(req.Context()); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -66,11 +75,23 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 			r.Use(func(next http.Handler) http.Handler {
 				return RequireAuth(db, cfg.BootstrapEmail, next)
 			})
+			r.Use(RequireCSRF)
+			r.Use(EnforceTokenScope)
 			r.Post("/auth/logout", authH.Logout)
 			r.Get("/auth/me", authH.Me)
 			r.Post("/auth/change-password", func(w http.ResponseWriter, req *http.Request) {
 				req = SetAudit(req, "auth.change_password", "user", "", nil)
 				authH.ChangePassword(w, req)
+			})
+
+			r.Get("/api-tokens", tokenH.List)
+			r.Post("/api-tokens", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "api_token.create", "api_token", "", nil)
+				tokenH.Create(w, req)
+			})
+			r.Delete("/api-tokens/{id}", func(w http.ResponseWriter, req *http.Request) {
+				req = SetAudit(req, "api_token.revoke", "api_token", chi.URLParam(req, "id"), nil)
+				tokenH.Revoke(w, req)
 			})
 
 			r.Get("/clusters", clusterH.List)
@@ -204,7 +225,11 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 			r.Get("/pipelines/{id}", pipelinesH.Get)
 			r.Get("/pipelines/{id}/health", pipelinesH.Health)
 			r.Get("/pipelines/{id}/objects", pipelinesH.Objects)
+			r.Get("/pipelines/{id}/dlq", pipelinesH.ListDLQ)
+			r.Get("/pipelines/{id}/drift", pipelinesH.ListDrift)
+			r.Get("/pipelines/{id}/files", pipelinesH.ListS3Files)
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/refresh", pipelinesH.RefreshGSheet)
+			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/resample", pipelinesH.ResampleKafka)
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/pause", pipelinesH.Pause)
 			r.With(RequireRole("admin", "engineer")).Post("/pipelines/{id}/resume", pipelinesH.Resume)
 			r.With(RequireRole("admin")).Delete("/pipelines/{id}", func(w http.ResponseWriter, req *http.Request) {
@@ -262,6 +287,8 @@ func NewRouter(db *store.DB, chMgr *ch.Manager, cfg config.Config, hub *ws.Hub, 
 				req = SetAudit(req, "user.update", "user", chi.URLParam(req, "id"), nil)
 				usersH.PatchUser(w, req)
 			})
+
+			r.With(RequireRole("admin")).Get("/settings/system", systemH.GetInfo)
 
 			// WebSocket subscriptions for live updates (backfill progress, run logs, etc).
 			r.Get("/ws/{kind}/{id}", hub.Handler("kind", "id"))

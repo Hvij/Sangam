@@ -28,8 +28,8 @@ slow-query + EXPLAIN endpoints exist; needs audit.
 
 ## References
 
-- docs/phase-1.md §8
+ §8
 
 ---
 
-_Spec for [issue #13](https://github.com/Hvij/Sangam/issues/13). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #13](https://github.com/Hvij/Sangam/issues/13). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

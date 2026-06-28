@@ -29,4 +29,4 @@ Not started; app has only minimal `Btn`/`Pill`/`PageHead` primitives; Recharts n
 
 ---
 
-_Spec for [issue #25](https://github.com/Hvij/Sangam/issues/25). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #25](https://github.com/Hvij/Sangam/issues/25). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

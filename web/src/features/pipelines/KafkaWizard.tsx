@@ -5,6 +5,7 @@ import { api, type KafkaInferredField, type KafkaSampleResult } from '@/api/clie
 import { PageHead } from '@/components/sangam/PageHead';
 import { Btn } from '@/components/sangam/Btn';
 import { Pill } from '@/components/sangam/Pill';
+import { SchemaTable } from '@/components/sangam/SchemaTable';
 import { ErrorState } from '@/components/ErrorState';
 
 // 5-step wizard: Broker → Topic → Sample → Config → Review.
@@ -131,7 +132,7 @@ export function KafkaWizard() {
           <h3>Pick a broker</h3>
           {!brokers.data?.items?.length ? (
             <p style={{ color: 'var(--text-muted)' }}>
-              No brokers registered. Add one in <a href="/settings/kafka-brokers">Settings → Kafka brokers</a>.
+              No brokers registered. Add one in <a href="/admin/credentials">Administration → Credentials</a>.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -375,13 +376,6 @@ function eventTimeOptions(schema: KafkaInferredField[]): string[] {
   return names.includes('event_time') ? names : ['event_time', ...names];
 }
 
-function nullabilityLabel(name: string, orderBy: string, eventTimeColumn: string): { text: string; key: boolean } {
-  if (name === eventTimeColumn) return { text: 'NOT NULL · event time', key: true };
-  const orderByCols = orderBy.split(',').map((s) => s.trim().replace(/`/g, ''));
-  if (orderByCols.includes(name)) return { text: 'NOT NULL · sort key', key: true };
-  return { text: 'Nullable', key: false };
-}
-
 function SchemaEditor({
   schema,
   setSchema,
@@ -400,38 +394,12 @@ function SchemaEditor({
         Sort-key and event-time columns are <strong>NOT NULL</strong>; all others are stored as <code>Nullable</code>.
         Columns keep their Kafka source order in the sink table.
       </p>
-      <table className="sg-table" style={{ fontSize: 13 }}>
-        <thead><tr><th>Column</th><th>Type</th><th>Nullability</th></tr></thead>
-        <tbody>
-          {schema.map((f, i) => {
-            const isEventTime = f.name === eventTimeColumn;
-            const nb = nullabilityLabel(f.name, orderBy, eventTimeColumn);
-            return (
-              <tr key={f.name}>
-                <td><code>{f.name}</code></td>
-                <td>
-                  <input
-                    className="sg-input"
-                    value={f.type}
-                    onChange={(e) => {
-                      const next = schema.slice();
-                      next[i] = { ...f, type: e.target.value };
-                      setSchema(next);
-                    }}
-                    style={{ width: 200 }}
-                  />
-                  {isEventTime && !/^(Nullable\()?Date/i.test(f.type) && (
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 6 }}>→ DateTime64(3)</span>
-                  )}
-                </td>
-                <td>
-                  <Pill kind={nb.key ? 'info' : 'neutral'} label={nb.text} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <SchemaTable
+        schema={schema}
+        orderBy={orderBy}
+        eventTimeColumn={eventTimeColumn}
+        onSchemaChange={setSchema}
+      />
     </div>
   );
 }

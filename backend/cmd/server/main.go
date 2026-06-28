@@ -16,11 +16,15 @@ import (
 	"github.com/sangam/sangam/backend/internal/config"
 	"github.com/sangam/sangam/backend/internal/gsheet"
 	"github.com/sangam/sangam/backend/internal/jobs"
+	kafkapkg "github.com/sangam/sangam/backend/internal/kafka"
 	migratepkg "github.com/sangam/sangam/backend/internal/migrate"
 	"github.com/sangam/sangam/backend/internal/mv"
+	"github.com/sangam/sangam/backend/internal/obs"
 	"github.com/sangam/sangam/backend/internal/optimizer"
 	"github.com/sangam/sangam/backend/internal/optimizer/diskmonitor"
+	s3pkg "github.com/sangam/sangam/backend/internal/s3"
 	"github.com/sangam/sangam/backend/internal/store"
+	"github.com/sangam/sangam/backend/internal/telemetry"
 	"github.com/sangam/sangam/backend/internal/workflow"
 	"github.com/sangam/sangam/backend/internal/ws"
 )
@@ -39,7 +43,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	ctx := context.Background()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
 	pool, err := pgxpool.New(ctx, cfg.DBURL)
 	if err != nil {
 		slog.Error("postgres", "err", err)
@@ -67,6 +72,12 @@ func main() {
 	jobs.GSheetRefreshRunner = func(ctx context.Context, deps jobs.Deps, args jobs.GSheetRefreshArgs) error {
 		return gsheet.RunRefresh(ctx, deps.DB, deps.CHManager, deps.CHManager.DecryptPassword, args.PipelineID)
 	}
+	jobs.S3RefreshRunner = func(ctx context.Context, deps jobs.Deps, args jobs.S3RefreshArgs) error {
+		return s3pkg.RunRefresh(ctx, deps.DB, deps.CHManager, args.PipelineID)
+	}
+	jobs.KafkaDriftRunner = func(ctx context.Context, deps jobs.Deps, args jobs.KafkaDriftCheckArgs) error {
+		return kafkapkg.RunDriftCheck(ctx, deps.DB, deps.CHManager, args.PipelineID)
+	}
 
 	jobClient, err := jobs.New(ctx, pool, jobs.Deps{DB: db, CHManager: chMgr, Hub: hub})
 	if err != nil {
@@ -85,13 +96,24 @@ func main() {
 	// Periodic Google Sheets refresh scheduler.
 	go startPeriodicGSheetRefresh(ctx, db, jobClient)
 
+	// Periodic S3 refresh scheduler.
+	go startPeriodicS3Refresh(ctx, db, jobClient)
+
+	// Periodic Kafka schema drift scheduler.
+	go startPeriodicKafkaDrift(ctx, db, jobClient)
+
 	// Daily disk monitor for non-local (object/remote) disks.
 	go startPeriodicDiskMonitor(ctx, jobClient)
 
 	// Periodic workflow scheduler (1-minute tick).
 	go workflow.StartScheduler(ctx, db, jobClient)
 
-	handler := api.NewRouter(db, chMgr, cfg, hub, jobClient)
+	if cfg.TelemetryEnabled {
+		go telemetry.NewReporter(telemetry.ReporterConfig{Enabled: true}).Run(ctx)
+	}
+
+	metrics := obs.New(pool)
+	handler := api.NewRouter(db, chMgr, cfg, hub, jobClient, metrics)
 	srv := &http.Server{
 		Addr:         cfg.HTTPAddr,
 		Handler:      handler,
@@ -110,6 +132,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
@@ -126,6 +149,60 @@ func startPeriodicMVHealth(ctx context.Context, jobClient *jobs.Client) {
 			return
 		case <-t.C:
 			_ = jobClient.Insert(ctx, jobs.MVHealthArgs{}, nil)
+		}
+	}
+}
+
+// startPeriodicKafkaDrift enqueues drift-check jobs for Kafka pipelines past their sample interval.
+func startPeriodicKafkaDrift(ctx context.Context, db *store.DB, jobClient *jobs.Client) {
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pipelines, err := db.ListActiveKafkaPipelines(ctx)
+			if err != nil {
+				continue
+			}
+			for _, p := range pipelines {
+				if p.IsPaused {
+					continue
+				}
+				in, err := kafkapkg.ConfigFromPipeline(p)
+				if err != nil || !kafkapkg.DriftDue(p, in) {
+					continue
+				}
+				_ = jobClient.Insert(ctx, jobs.KafkaDriftCheckArgs{PipelineID: p.ID.String()}, nil)
+			}
+		}
+	}
+}
+
+// startPeriodicS3Refresh enqueues refresh jobs for S3 sink pipelines past their refresh interval.
+func startPeriodicS3Refresh(ctx context.Context, db *store.DB, jobClient *jobs.Client) {
+	t := time.NewTicker(60 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pipelines, err := db.ListActiveS3Pipelines(ctx)
+			if err != nil {
+				continue
+			}
+			for _, p := range pipelines {
+				if p.IsPaused {
+					continue
+				}
+				in, err := s3pkg.ConfigFromPipeline(p)
+				if err != nil || !s3pkg.RefreshDue(p, in) {
+					continue
+				}
+				_ = jobClient.Insert(ctx, jobs.S3RefreshArgs{PipelineID: p.ID.String()}, nil)
+			}
 		}
 	}
 }

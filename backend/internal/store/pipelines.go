@@ -36,20 +36,20 @@ type S3Bucket struct {
 
 // Pipeline is a Kafka or S3 ingestion pipeline.
 type Pipeline struct {
-	ID                    ulid.ID
-	Name                  string
-	SourceKind            string
-	SourceConfig          json.RawMessage
-	TargetDatabase        string
-	TargetTable           string
-	KafkaEngineTableName  string
-	MVName                string
-	Mode                  string
-	IsPaused              bool
-	CreatedBy             string
-	LastSyncedAt          *time.Time
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	ID                   ulid.ID
+	Name                 string
+	SourceKind           string
+	SourceConfig         json.RawMessage
+	TargetDatabase       string
+	TargetTable          string
+	KafkaEngineTableName string
+	MVName               string
+	Mode                 string
+	IsPaused             bool
+	CreatedBy            string
+	LastSyncedAt         *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 // ListKafkaBrokers returns all brokers.
@@ -217,4 +217,14 @@ func (db *DB) PausePipeline(ctx context.Context, id ulid.ID, paused bool) error 
 func (db *DB) DeletePipeline(ctx context.Context, id ulid.ID) error {
 	_, err := db.pool.Exec(ctx, `DELETE FROM pipelines WHERE id = $1`, id[:])
 	return err
+}
+
+// ListActiveS3Pipelines returns non-paused S3 pipelines eligible for polling.
+func (db *DB) ListActiveS3Pipelines(ctx context.Context) ([]Pipeline, error) {
+	return db.ListPipelines(ctx, "s3")
+}
+
+// ListActiveKafkaPipelines returns Kafka pipelines eligible for drift sampling.
+func (db *DB) ListActiveKafkaPipelines(ctx context.Context) ([]Pipeline, error) {
+	return db.ListPipelines(ctx, "kafka")
 }

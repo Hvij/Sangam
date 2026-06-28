@@ -16,17 +16,28 @@ export class ApiError extends Error {
   }
 }
 
+async function getCsrfToken(): Promise<string> {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.match(/(?:^|;\s*)sangam_csrf=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
+  const method = init?.method?.toUpperCase() ?? 'GET';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    headers['X-CSRF-Token'] = await getCsrfToken();
+  }
   const res = await fetch(path, {
     ...init,
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
+    headers,
   });
   if (!res.ok) {
     const problem = (await res.json().catch(() => ({
@@ -67,6 +78,27 @@ export interface UserListItem {
   is_active: boolean;
   last_login_at?: string;
   created_at: string;
+}
+
+export interface APITokenItem {
+  id: string;
+  name: string;
+  scope: 'read_only' | 'read_write';
+  last_used_at?: string;
+  expires_at?: string;
+  created_at: string;
+}
+
+export interface CreateAPITokenResponse {
+  token: string;
+  item: APITokenItem;
+}
+
+export interface SystemInfo {
+  version: string;
+  build_sha: string;
+  build_date: string;
+  encryption_key_fingerprint: string;
 }
 
 export interface Cluster {
@@ -222,6 +254,19 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  listAPITokens: () => request<{ items: APITokenItem[] }>('/api/v1/api-tokens'),
+
+  createAPIToken: (body: { name: string; scope: 'read_only' | 'read_write'; expires_in_days?: number }) =>
+    request<CreateAPITokenResponse>('/api/v1/api-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  revokeAPIToken: (id: string) =>
+    request<void>(`/api/v1/api-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getSystemInfo: () => request<SystemInfo>('/api/v1/settings/system'),
+
   // ------- Materialized Views -------
   listMVs: () => request<{ items: MVItem[] }>('/api/v1/materialized-views'),
   getMV: (database: string, name: string) =>
@@ -298,6 +343,37 @@ export const api = {
     }),
   getPipelineObjects: (id: string) =>
     request<PipelineObjectsResponse>(`/api/v1/pipelines/${id}/objects`),
+  getPipelineDLQ: (id: string, params?: { limit?: number; cursor?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set('limit', String(params.limit));
+    if (params?.cursor) q.set('cursor', params.cursor);
+    const qs = q.toString();
+    return request<{ items: PipelineDLQRow[]; next_cursor?: string }>(
+      `/api/v1/pipelines/${id}/dlq${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getPipelineDrift: (id: string, params?: { limit?: number; cursor?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set('limit', String(params.limit));
+    if (params?.cursor) q.set('cursor', params.cursor);
+    const qs = q.toString();
+    return request<{ items: PipelineDriftEvent[]; next_cursor?: string }>(
+      `/api/v1/pipelines/${id}/drift${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getPipelineFiles: (id: string, params?: { limit?: number; cursor?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set('limit', String(params.limit));
+    if (params?.cursor) q.set('cursor', params.cursor);
+    const qs = q.toString();
+    return request<{ items: PipelineS3File[]; next_cursor?: string }>(
+      `/api/v1/pipelines/${id}/files${qs ? `?${qs}` : ''}`,
+    );
+  },
+  resampleKafkaPipeline: (id: string) =>
+    request<void>(`/api/v1/pipelines/${id}/resample`, { method: 'POST' }),
+  refreshPipeline: (id: string) =>
+    request<void>(`/api/v1/pipelines/${id}/refresh`, { method: 'POST' }),
 
   // ------- Kafka brokers -------
   listKafkaBrokers: () => request<{ items: KafkaBroker[] }>('/api/v1/kafka-brokers'),
@@ -562,6 +638,35 @@ export interface PipelineHealth {
   details?: Record<string, unknown>;
 }
 
+export interface PipelineDLQRow {
+  event_time: string;
+  topic: string;
+  partition: number;
+  offset: number;
+  error: string;
+  raw_message: string;
+}
+
+export interface PipelineDriftEvent {
+  id: string;
+  detected_at: string;
+  change_kind: string;
+  field_path: string;
+  old_type?: string;
+  new_type?: string;
+  resolution: string;
+}
+
+export interface PipelineS3File {
+  id: string;
+  s3_key: string;
+  s3_etag?: string;
+  last_modified?: string;
+  size_bytes: number;
+  ingested_at?: string;
+  rows_ingested: number;
+}
+
 export interface DiscoveredKafkaPipeline {
   name: string;
   kafka_engine_db: string;
@@ -718,6 +823,8 @@ export interface S3PipelineBody {
   partition_expr?: string;
   schema?: S3InferredColumn[];
   json_mode?: boolean;
+  upsert_strategy?: 'append-only' | 'replace-by-pk' | 'replace-by-date-range';
+  refresh_interval_min?: number;
 }
 
 export interface S3DDLPlan {

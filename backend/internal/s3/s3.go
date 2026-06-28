@@ -94,22 +94,31 @@ type PipelinePlan struct {
 	TargetTable    string `json:"target_table,omitempty"`
 }
 
+const defaultRefreshMin = 15
+
 // PipelineInput is the wizard's review payload.
 type PipelineInput struct {
-	PipelineName    string              `json:"pipeline_name"`
-	Path            string              `json:"path"`             // required
-	AccessKeyID     string              `json:"access_key_id"`    // optional
-	SecretAccessKey string              `json:"secret_access_key"`// optional
-	Format          string              `json:"format"`           // inferred if blank
-	StructureHint   string              `json:"structure_hint"`   // optional
-	Mode            string              `json:"mode"`             // "view" | "sink"
-	ViewDB          string              `json:"view_db"`          // default "s3_views"
-	SinkDB          string              `json:"sink_db"`          // default "s3_sink"
-	TargetTable     string              `json:"target_table"`     // required for sink mode
-	OrderBy         string              `json:"order_by"`         // required for sink mode
-	PartitionExpr   string              `json:"partition_expr"`   // optional
-	Schema          []ch.InferredColumn `json:"schema"`           // editable column list
-	JSONMode        bool                `json:"json_mode"`
+	PipelineName       string              `json:"pipeline_name"`
+	BucketID           string              `json:"bucket_id,omitempty"`
+	Path               string              `json:"path"`              // required
+	PathPattern        string              `json:"path_pattern,omitempty"`
+	Endpoint           string              `json:"endpoint,omitempty"`
+	Region             string              `json:"region,omitempty"`
+	AccessKeyID        string              `json:"access_key_id"`     // optional
+	SecretAccessKey    string              `json:"secret_access_key"` // optional
+	Format             string              `json:"format"`            // inferred if blank
+	StructureHint      string              `json:"structure_hint"`    // optional
+	Mode               string              `json:"mode"`              // "view" | "sink"
+	ViewDB             string              `json:"view_db"`           // default "s3_views"
+	SinkDB             string              `json:"sink_db"`           // default "s3_sink"
+	TargetTable        string              `json:"target_table"`      // required for sink mode
+	OrderBy            string              `json:"order_by"`          // required for sink mode
+	PartitionExpr      string              `json:"partition_expr"`    // optional
+	Schema             []ch.InferredColumn `json:"schema"`            // editable column list
+	JSONMode           bool                `json:"json_mode"`
+	RefreshIntervalMin int                 `json:"refresh_interval_min"`
+	UpsertStrategy     string              `json:"upsert_strategy,omitempty"`
+	UpsertConfig       UpsertConfig        `json:"upsert_config,omitempty"`
 }
 
 // GeneratePlan emits the SQL for either mode.
@@ -143,11 +152,19 @@ func GeneratePlan(in PipelineInput) PipelinePlan {
 		partition = "\nPARTITION BY " + in.PartitionExpr
 	}
 	orderBy := in.OrderBy
+	if orderBy == "" && len(in.UpsertConfig.PrimaryKey) > 0 {
+		orderBy = strings.Join(in.UpsertConfig.PrimaryKey, ", ")
+	}
 	if orderBy == "" {
 		orderBy = "tuple()"
 	}
-	tableSQL := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s\n(\n%s\n)\nENGINE = MergeTree%s\nORDER BY %s",
-		target, cols, partition, orderBy)
+	engine := "MergeTree"
+	switch normalizeStrategy(in.UpsertStrategy) {
+	case StrategyReplaceByPK:
+		engine = "ReplacingMergeTree"
+	}
+	tableSQL := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s\n(\n%s\n)\nENGINE = %s%s\nORDER BY %s",
+		target, cols, engine, partition, orderBy)
 	insertSQL := fmt.Sprintf("INSERT INTO %s\nSELECT * FROM %s", target, expr)
 
 	return PipelinePlan{

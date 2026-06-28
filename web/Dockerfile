@@ -1,5 +1,5 @@
-# Production image: expects `npm run build` to have been run locally or in CI.
-# This avoids npm registry issues inside Docker on restricted networks.
+# Production image. Requires a fresh bundle on the host first:
+#   make build-web && docker compose up --build -d
 FROM nginx:alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY dist /usr/share/nginx/html

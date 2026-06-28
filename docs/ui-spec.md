@@ -1,6 +1,6 @@
 # Sangam UI Specification
 
-This document is for **Claude Design** (and any human designer): how Sangam should look, feel, and behave. Read [`CLAUDE.md`](../CLAUDE.md) and [`phase-1.md`](phase-1.md) first to understand *what* is being built before you design *how* it looks.
+This document is for **Claude Design** (and any human designer): how Sangam should look, feel, and behave. Read [`CLAUDE.md`](../CLAUDE.md) and [`features/`](../features/README.md) first to understand *what* is being built before you design *how* it looks.
 
 ---
 
@@ -168,7 +168,7 @@ Sangam manages **1..N ClickHouse targets** from a single install (see [`architec
 
 Section divider:
 
-8. **Settings** (icon: `settings`)
+8. **Administration** (icon: `settings`) — admin only; engineers/viewers see **Account** instead
 
 Phase 1.5 adds **Models** (icon: `box-multiple`) between Workflows and Pipelines.
 
@@ -478,12 +478,14 @@ Tabs:
 - DataTable: occurred_at, actor, action, resource link, request_id.
 - Row click → side panel with before/after diff.
 
-### 4.10 Settings
+### 4.10 Administration (`/admin/*`)
 
-#### Clusters (`/settings/clusters`) — admin only
+Admin-only area. Legacy `/settings/*` routes redirect here.
+
+#### ClickHouse (`/admin/clickhouse`) — admin only
 DataTable of registered ClickHouse clusters: name, flavor (badge: standalone/replicated/cloud), endpoint, version, status, last probed, "..." menu (Edit, Re-probe capabilities, Delete).
 
-**Add cluster wizard** (`/settings/clusters/new`) — 4 steps:
+**Add cluster wizard** (`/admin/clickhouse/new`) — 4 steps:
 
 **Step 1: Flavor**
 - Three radio cards:
@@ -529,21 +531,22 @@ DataTable of registered ClickHouse clusters: name, flavor (badge: standalone/rep
 - Two-step confirm + type-to-confirm.
 - Shows dependent resources count: pipelines, workflows, MV metadata, optimizer findings. Warns: "These will be unlinked but ClickHouse-side resources (MVs, tables, pipelines) are not touched. To clean up ClickHouse-side, drop them first."
 
-#### Generic system settings (`/settings/system`) — admin only
+#### System (`/admin/system`) — admin only
 - Telemetry toggle (opt-in, off by default). Shows the exact payload schema that would be sent.
 - Encryption key fingerprint (read-only; rotation procedure linked to operator runbook).
 - Sangam version + build SHA.
+- Environment variables reference table.
 
-#### Users (`/settings/users`) — admin only
+#### Users (`/admin/users`) — admin only
 - Note at top: "The admin account is configured via `.env` and not shown here."
 - DataTable of engineer/viewer users.
 - "+ Add user" CTA.
 
-#### API tokens (`/settings/api-tokens`)
+#### API tokens (`/admin/tokens`)
 - Per-user page.
 - Token shown once at creation in a one-time-dialog.
 
-#### Brokers and buckets (`/settings/sources`) — admin only
+#### Credentials (`/admin/credentials`) — admin only
 - Two sections on one page: "Kafka brokers" and "S3 buckets".
 - DataTable each with add/edit/delete.
 
@@ -664,4 +667,5 @@ Also reserve an `actor_kind` icon for `ai_agent` in the audit log table — show
 
 `[2026-05-18]` Initial UI spec.
 `[2026-05-19]` Pipelines section added with Kafka and S3 wizard screens. Models section added for Phase 1.5. Wizard component formalised. Reserved AI panel slot in wizard layouts. Updated empty state for Pipelines using literal sangam (three converging rivers) motif.
-`[2026-05-26]` Multi-cluster UX added: top-bar cluster picker (§2.1.1) is now the global scope control — every list, dashboard, and detail page is filtered to the active cluster. Settings → ClickHouse Connection replaced with **Settings → Clusters** (§4.10), a registry of 1..N ClickHouse targets with an Add Cluster wizard (4 steps: flavor → connection → sandbox user → capability probe results). Added `g c` keyboard shortcut. Added Settings → System page for telemetry toggle, encryption key fingerprint, and version info.
+`[2026-05-26]` Multi-cluster UX added: top-bar cluster picker (§2.1.1) is now the global scope control — every list, dashboard, and detail page is filtered to the active cluster. Administration → ClickHouse replaces the old Settings → Clusters flow (§4.10). Added `g c` keyboard shortcut. Added Administration → System for telemetry toggle, encryption key fingerprint, and version info.
+`[2026-06-28]` Settings merged into Administration (`/admin/*`); legacy `/settings/*` redirects.

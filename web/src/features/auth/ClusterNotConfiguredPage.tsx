@@ -7,7 +7,7 @@ export function ClusterNotConfiguredPage() {
       <PageHead title="ClickHouse not configured" desc="Sangam can't reach your cluster yet." />
       <EmptyState
         title="Waiting on an admin"
-        description="An admin must save the ClickHouse host, port, username, and password in Settings → ClickHouse before you can browse tables, materialized views, workflows, queries, or the optimizer."
+        description="An admin must configure the ClickHouse connection under Administration → Credentials before you can browse tables, materialized views, workflows, queries, or the optimizer."
       />
     </div>
   );

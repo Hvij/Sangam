@@ -33,4 +33,4 @@ Bring the visual foundation to spec: adopt Tailwind 4 + shadcn/ui mapped to the 
 
 ---
 
-_Spec for [issue #24](https://github.com/Hvij/Sangam/issues/24). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #24](https://github.com/Hvij/Sangam/issues/24). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

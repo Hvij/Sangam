@@ -1,35 +1,47 @@
 # 15 · Sangam self-observability: /metrics, internal/obs, Grafana dashboard
 
-> **Status:** 🔴 minimal  ·  **Phase:** Phase 1  ·  **Area:** backend  ·  **Issue:** [#15](https://github.com/Hvij/Sangam/issues/15)
+> **Status:** 🟡 partial  ·  **Phase:** Phase 1  ·  **Area:** backend  ·  **Issue:** [#15](https://github.com/Hvij/Sangam/issues/15)
 
 Make Sangam itself observable: structured logs, a Prometheus `/metrics` endpoint, optional OTel, and a shipped Grafana dashboard.
 
 ## Scope
 
 - `internal/obs`: slog setup, Prometheus registry, optional OTel (gated on `SANGAM_OTLP_ENDPOINT`)
-- Metrics: River queue depth/latency per kind, PG + per-cluster CH pool saturation, capability probe age, HTTP duration/status, WS connections, ingest counters
-- `/metrics` endpoint (auth-exempt, separately bindable); Grafana dashboard JSON in repo; request-id (ULID) propagation into logs
+- Metrics: River queue depth, HTTP duration/status, build info, uptime
+- `/metrics` endpoint (auth-exempt); Grafana dashboard JSON in repo; request-id (ULID) in logs
+
+## Metrics (implemented / planned)
+
+| Metric | Status |
+|---|---|
+| `sangam_build_info` | ✅ |
+| `sangam_uptime_seconds` | ✅ |
+| `sangam_http_request_seconds` / `sangam_http_requests_total` | ✅ |
+| `sangam_river_queue_depth` | ✅ |
+| PG + per-cluster CH pool saturation | 🔴 |
+| WS connection gauge | 🔴 |
+| Pipeline ingest counters | 🔴 |
 
 ## Acceptance criteria
 
-- [ ] Prometheus scrape works out of the box from compose
-- [ ] Dashboard renders queue depth, pool saturation, HTTP latencies
+- [x] Prometheus scrape works (`GET /metrics` auth-exempt)
+- [ ] Grafana dashboard JSON shipped; renders queue depth, pool saturation, HTTP latencies
 
 ## Current state
 
-Only `/healthz` + `/readyz` exist; no `/metrics`, no `internal/obs`, no Grafana JSON.
+Minimal `/metrics` + `internal/obs` landed. OTel, Grafana JSON, compose Prometheus scrape config open.
 
 ## Key files
 
-- `backend/internal/obs/` — slog + Prometheus + OTel (to create)
-- `backend/cmd/server/` — wire /metrics
-- `deploy/` — grafana dashboard json
+- `backend/internal/obs/`
+- `backend/cmd/server/main.go`
+- `deploy/` — grafana dashboard json (to create)
 
 ## References
 
-- docs/OBSERVABILITY.md
-- docs/roadmap.md Phase 1
+- [operator-runbook.md](../operator-runbook.md) — alert thresholds, dashboard import
+- #14 (managed ClickHouse alerting — separate concern)
 
 ---
 
-_Spec for [issue #15](https://github.com/Hvij/Sangam/issues/15). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #15](https://github.com/Hvij/Sangam/issues/15). Status: [TODO.md](../TODO.md)._

@@ -127,8 +127,11 @@ func (h *PipelinesHandlers) CreateKafka(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// Run in order: target table → kafka_engine table → materialized view.
-	for _, stmt := range []string{plan.TargetTableSQL, plan.KafkaEngineSQL, plan.MaterializedViewSQL} {
+	// Run in order: target table → DLQ table → kafka_engine table → MVs.
+	for _, stmt := range []string{plan.TargetTableSQL, plan.DLQTableSQL, plan.KafkaEngineSQL, plan.MaterializedViewSQL, plan.DLQMaterializedViewSQL} {
+		if stmt == "" {
+			continue
+		}
 		if err := client.Exec(r.Context(), stmt, "pipeline-kafka", in.PipelineName); err != nil {
 			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to create Kafka pipeline objects", err.Error())
 			return
@@ -182,6 +185,23 @@ func (h *PipelinesHandlers) CreateS3(w http.ResponseWriter, r *http.Request) {
 	}
 	plan := s3pkg.GeneratePlan(in)
 
+	if in.SinkDB == "" {
+		in.SinkDB = "s3_sink"
+	}
+	if in.ViewDB == "" {
+		in.ViewDB = "s3_views"
+	}
+	for _, dbName := range []string{in.SinkDB, in.ViewDB} {
+		if dbName == "" {
+			continue
+		}
+		ddl := "CREATE DATABASE IF NOT EXISTS `" + strings.ReplaceAll(dbName, "`", "``") + "`"
+		if err := client.Exec(r.Context(), ddl, "pipeline-s3-db", in.PipelineName); err != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to create pipeline database", err.Error())
+			return
+		}
+	}
+
 	if plan.IsView {
 		if err := client.Exec(r.Context(), plan.ViewSQL, "pipeline-s3", in.PipelineName); err != nil {
 			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to create S3 view", err.Error())
@@ -192,20 +212,22 @@ func (h *PipelinesHandlers) CreateS3(w http.ResponseWriter, r *http.Request) {
 			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to create sink table", err.Error())
 			return
 		}
-		if err := client.Exec(r.Context(), plan.InsertSQL, "pipeline-s3-backfill", in.PipelineName); err != nil {
-			WriteProblem(w, r, http.StatusBadRequest, "clickhouse-error", "Failed to backfill from S3", err.Error())
-			return
-		}
 	}
 
 	user := ""
 	if u, ok := UserFromContext(r.Context()); ok {
 		user = u.Email
 	}
+	if in.PathPattern == "" {
+		in.PathPattern = in.Path
+	}
+	if in.UpsertStrategy == "" {
+		in.UpsertStrategy = s3pkg.StrategyAppendOnly
+	}
 	cfg, _ := json.Marshal(in)
 	mode := "view"
 	if !plan.IsView {
-		mode = "append"
+		mode = s3pkg.PipelineModeFromStrategy(in.UpsertStrategy)
 	}
 	targetDB, targetTable := splitQualified(plan.TargetTable, plan.ViewName, in.SinkDB)
 	p := store.Pipeline{
@@ -219,6 +241,17 @@ func (h *PipelinesHandlers) CreateS3(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.CreatePipeline(r.Context(), p); err != nil {
 		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", err.Error())
 		return
+	}
+	if !plan.IsView {
+		if err := s3pkg.ResolveCredentials(r.Context(), h.DB, h.CHManager.DecryptPassword, &in); err != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Failed to resolve bucket credentials", err.Error())
+			return
+		}
+		if err := s3pkg.Ingest(r.Context(), client, h.DB, p, in); err != nil {
+			WriteProblem(w, r, http.StatusBadGateway, "s3-ingest-error", "Failed to ingest S3 files", err.Error())
+			return
+		}
+		_ = h.DB.UpdatePipelineLastSynced(r.Context(), p.ID, time.Now().UTC())
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"pipeline": fromPipeline(p),
@@ -308,7 +341,7 @@ func (h *PipelinesHandlers) CreateGSheet(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// RefreshGSheet enqueues an immediate sync for a Google Sheets pipeline.
+// RefreshGSheet enqueues an immediate sync for a Google Sheets or S3 pipeline.
 func (h *PipelinesHandlers) RefreshGSheet(w http.ResponseWriter, r *http.Request) {
 	id, err := ulid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -320,19 +353,229 @@ func (h *PipelinesHandlers) RefreshGSheet(w http.ResponseWriter, r *http.Request
 		WriteProblem(w, r, http.StatusNotFound, "not-found", "Pipeline not found", "")
 		return
 	}
-	if p.SourceKind != "gsheet" {
-		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Not a Google Sheets pipeline", "")
+	if h.JobClient == nil {
+		WriteProblem(w, r, http.StatusServiceUnavailable, "internal", "Job client unavailable", "")
+		return
+	}
+	switch p.SourceKind {
+	case "gsheet":
+		if err := h.JobClient.Insert(r.Context(), jobs.GSheetRefreshArgs{PipelineID: id.String()}, nil); err != nil {
+			WriteProblem(w, r, http.StatusInternalServerError, "internal", "Failed to enqueue refresh", err.Error())
+			return
+		}
+	case "s3":
+		if err := h.JobClient.Insert(r.Context(), jobs.S3RefreshArgs{PipelineID: id.String()}, nil); err != nil {
+			WriteProblem(w, r, http.StatusInternalServerError, "internal", "Failed to enqueue refresh", err.Error())
+			return
+		}
+	default:
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Pipeline source does not support refresh", "")
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// ResampleKafka enqueues an immediate schema drift check for a Kafka pipeline.
+func (h *PipelinesHandlers) ResampleKafka(w http.ResponseWriter, r *http.Request) {
+	id, err := ulid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid id", err.Error())
+		return
+	}
+	p, err := h.DB.GetPipeline(r.Context(), id)
+	if err != nil {
+		WriteProblem(w, r, http.StatusNotFound, "not-found", "Pipeline not found", "")
+		return
+	}
+	if p.SourceKind != "kafka" {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Not a Kafka pipeline", "")
 		return
 	}
 	if h.JobClient == nil {
 		WriteProblem(w, r, http.StatusServiceUnavailable, "internal", "Job client unavailable", "")
 		return
 	}
-	if err := h.JobClient.Insert(r.Context(), jobs.GSheetRefreshArgs{PipelineID: id.String()}, nil); err != nil {
-		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Failed to enqueue refresh", err.Error())
+	if err := h.JobClient.Insert(r.Context(), jobs.KafkaDriftCheckArgs{PipelineID: id.String()}, nil); err != nil {
+		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Failed to enqueue resample", err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+type driftEventResponse struct {
+	ID         string `json:"id"`
+	DetectedAt string `json:"detected_at"`
+	ChangeKind string `json:"change_kind"`
+	FieldPath  string `json:"field_path"`
+	OldType    string `json:"old_type,omitempty"`
+	NewType    string `json:"new_type,omitempty"`
+	Resolution string `json:"resolution"`
+}
+
+// ListDrift returns paginated schema drift events for a pipeline.
+func (h *PipelinesHandlers) ListDrift(w http.ResponseWriter, r *http.Request) {
+	id, err := ulid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid id", err.Error())
+		return
+	}
+	if _, err := h.DB.GetPipeline(r.Context(), id); err != nil {
+		WriteProblem(w, r, http.StatusNotFound, "not-found", "Pipeline not found", "")
+		return
+	}
+	limit := parseListLimit(r)
+	cursor := r.URL.Query().Get("cursor")
+	events, err := h.DB.ListDriftEvents(r.Context(), id, limit+1, cursor)
+	if err != nil {
+		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", err.Error())
+		return
+	}
+	nextCursor := ""
+	if len(events) > limit {
+		nextCursor = events[limit-1].ID.String()
+		events = events[:limit]
+	}
+	out := make([]driftEventResponse, 0, len(events))
+	for _, e := range events {
+		out = append(out, driftEventResponse{
+			ID: e.ID.String(), DetectedAt: e.DetectedAt.UTC().Format(time.RFC3339),
+			ChangeKind: e.ChangeKind, FieldPath: e.FieldPath,
+			OldType: e.OldType, NewType: e.NewType, Resolution: e.Resolution,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": nextCursor})
+}
+
+type dlqRowResponse struct {
+	EventTime  string `json:"event_time"`
+	Topic      string `json:"topic"`
+	Partition  uint64 `json:"partition"`
+	Offset     uint64 `json:"offset"`
+	Error      string `json:"error"`
+	RawMessage string `json:"raw_message"`
+}
+
+// ListDLQ returns paginated DLQ rows from ClickHouse for a Kafka pipeline.
+func (h *PipelinesHandlers) ListDLQ(w http.ResponseWriter, r *http.Request) {
+	id, err := ulid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid id", err.Error())
+		return
+	}
+	p, err := h.DB.GetPipeline(r.Context(), id)
+	if err != nil {
+		WriteProblem(w, r, http.StatusNotFound, "not-found", "Pipeline not found", "")
+		return
+	}
+	if p.SourceKind != "kafka" {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "DLQ is only available for Kafka pipelines", "")
+		return
+	}
+	client := h.CHManager.Client()
+	if client == nil {
+		WriteProblem(w, r, http.StatusServiceUnavailable, "clickhouse-unreachable", "ClickHouse unreachable", "")
+		return
+	}
+	in, err := kafka.ConfigFromPipeline(p)
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid pipeline config", err.Error())
+		return
+	}
+	dlqTable := kafka.DLQTableQualified(in.DDLInput)
+	limit := parseListLimit(r)
+	cursorTime, cursorOffset, err := decodeDLQCursor(r.URL.Query().Get("cursor"))
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid cursor", err.Error())
+		return
+	}
+	rows, err := kafka.ListDLQ(r.Context(), client, dlqTable, limit+1, cursorTime, cursorOffset)
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadGateway, "clickhouse-error", "Failed to list DLQ rows", err.Error())
+		return
+	}
+	nextCursor := ""
+	if len(rows) > limit {
+		last := rows[limit-1]
+		nextCursor = encodeDLQCursor(last.EventTime, last.Offset)
+		rows = rows[:limit]
+	}
+	if count, err := client.TableRowCount(r.Context(), in.TargetDatabase, in.TargetTable+"_dlq"); err == nil {
+		var lastErr *time.Time
+		if len(rows) > 0 {
+			t := rows[0].EventTime.UTC()
+			lastErr = &t
+		}
+		_ = h.DB.UpsertPipelineDLQSummary(r.Context(), id, count, lastErr)
+	}
+	out := make([]dlqRowResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, dlqRowResponse{
+			EventTime: row.EventTime.UTC().Format(time.RFC3339), Topic: row.Topic,
+			Partition: row.Partition, Offset: row.Offset, Error: row.Error, RawMessage: row.RawMessage,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out, "next_cursor": nextCursor})
+}
+
+type s3FileResponse struct {
+	ID           string  `json:"id"`
+	S3Key        string  `json:"s3_key"`
+	S3ETag       string  `json:"s3_etag"`
+	LastModified *string `json:"last_modified,omitempty"`
+	SizeBytes    int64   `json:"size_bytes"`
+	IngestedAt   *string `json:"ingested_at,omitempty"`
+	RowsIngested int64   `json:"rows_ingested"`
+}
+
+// ListS3Files returns paginated pipeline_s3_files rows for an S3 pipeline.
+func (h *PipelinesHandlers) ListS3Files(w http.ResponseWriter, r *http.Request) {
+	id, err := ulid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Invalid id", err.Error())
+		return
+	}
+	p, err := h.DB.GetPipeline(r.Context(), id)
+	if err != nil {
+		WriteProblem(w, r, http.StatusNotFound, "not-found", "Pipeline not found", "")
+		return
+	}
+	if p.SourceKind != "s3" {
+		WriteProblem(w, r, http.StatusBadRequest, "invalid-request", "Not an S3 pipeline", "")
+		return
+	}
+	limit := parseListLimit(r)
+	cursor := r.URL.Query().Get("cursor")
+	files, err := h.DB.ListS3Files(r.Context(), id, limit+1, cursor)
+	if err != nil {
+		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", err.Error())
+		return
+	}
+	next := ""
+	if len(files) > limit {
+		next = files[limit-1].ID.String()
+		files = files[:limit]
+	}
+	out := make([]s3FileResponse, 0, len(files))
+	for _, f := range files {
+		item := s3FileResponse{
+			ID: f.ID.String(), S3Key: f.S3Key, S3ETag: f.S3ETag,
+			SizeBytes: f.SizeBytes, RowsIngested: f.RowsIngested,
+		}
+		if f.LastModified != nil {
+			s := f.LastModified.UTC().Format(time.RFC3339)
+			item.LastModified = &s
+		}
+		if f.IngestedAt != nil {
+			s := f.IngestedAt.UTC().Format(time.RFC3339)
+			item.IngestedAt = &s
+		}
+		out = append(out, item)
+	}
+	resp := map[string]any{"items": out}
+	if next != "" {
+		resp["next_cursor"] = next
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func splitQualified(table, viewName, fallbackDB string) (string, string) {
@@ -393,6 +636,17 @@ func (h *PipelinesHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 			}
 			if p.MVName != "" {
 				_ = client.Exec(r.Context(), "DROP VIEW IF EXISTS "+p.MVName, "pipeline-drop-mv", id.String())
+			}
+			if p.SourceKind == "kafka" {
+				if in, err := kafka.ConfigFromPipeline(p); err == nil {
+					plan := kafka.GeneratePlan(in.DDLInput)
+					if plan.DLQMVName != "" {
+						_ = client.Exec(r.Context(), "DROP VIEW IF EXISTS "+plan.DLQMVName, "pipeline-drop-dlq-mv", id.String())
+					}
+					if plan.DLQTable != "" {
+						_ = client.Exec(r.Context(), "DROP TABLE IF EXISTS "+plan.DLQTable, "pipeline-drop-dlq", id.String())
+					}
+				}
 			}
 			if p.KafkaEngineTableName != "" {
 				_ = client.Exec(r.Context(), "DROP TABLE IF EXISTS "+p.KafkaEngineTableName, "pipeline-drop-kafka", id.String())

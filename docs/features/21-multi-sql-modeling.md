@@ -67,8 +67,8 @@ Deferred to Phase 1.5; not started (no `internal/modeling`). Reference design: t
 ## References
 
 - docs/multi-query-scheduler.md (reference design)
-- docs/phase-1.md §11.1
+ §11.1
 
 ---
 
-_Spec for [issue #21](https://github.com/Hvij/Sangam/issues/21). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #21](https://github.com/Hvij/Sangam/issues/21). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

@@ -31,10 +31,10 @@ Single `default`-cluster model present (`cluster_handlers.go`, `ch/manager.go`).
 
 ## References
 
-- docs/phase-1.md §2
+ §2
 - docs/decisions/0003-multi-cluster-first-class.md
 - docs/clickhouse-capability-matrix.md
 
 ---
 
-_Spec for [issue #2](https://github.com/Hvij/Sangam/issues/2). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #2](https://github.com/Hvij/Sangam/issues/2). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

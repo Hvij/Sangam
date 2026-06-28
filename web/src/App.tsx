@@ -5,9 +5,6 @@ import { ChangePasswordPage } from '@/features/auth/ChangePasswordPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { ClusterNotConfiguredPage } from '@/features/auth/ClusterNotConfiguredPage';
 import { PlaceholderPage } from '@/features/placeholder/PlaceholderPage';
-import { SettingsClickHousePage } from '@/features/settings/SettingsClickHousePage';
-import { SettingsUsersPage } from '@/features/settings/SettingsUsersPage';
-import { SettingsLayout } from '@/layouts/SettingsLayout';
 import { TableDetailPage } from '@/features/tables/TableDetailPage';
 import { TablesListPage } from '@/features/tables/TablesListPage';
 import { MVListPage } from '@/features/mv/MVListPage';
@@ -26,9 +23,8 @@ import { OptimizerPage } from '@/features/optimizer/OptimizerPage';
 import { SlowQueriesPage } from '@/features/queries/SlowQueriesPage';
 import { ExplainPage } from '@/features/queries/ExplainPage';
 import { AuditLogPage } from '@/features/audit/AuditLogPage';
-import { SettingsSourcesPage } from '@/features/settings/SettingsSourcesPage';
-import { SettingsApiTokensPage } from '@/features/settings/SettingsApiTokensPage';
 import { AdminPage } from '@/features/admin/AdminPage';
+import { defaultAdminTab } from '@/features/admin/adminTabs';
 import { CommandPalette } from '@/components/CommandPalette';
 import { AppShell } from '@/layouts/AppShell';
 
@@ -77,14 +73,13 @@ function ProtectedRoutes() {
     );
   }
 
-  // ClickHouse-not-configured guard. Admins are pushed to Settings; others see a friendly stub.
-  const isOnSetup =
-    location.pathname.startsWith('/settings') || location.pathname.startsWith('/admin');
+  // ClickHouse-not-configured guard. Admins are pushed to Administration; others see a friendly stub.
+  const isOnSetup = location.pathname.startsWith('/admin');
   if (!clusterLoading && cluster && !cluster.configured) {
     if (user.role === 'admin' && !isOnSetup) {
       return <Navigate to="/admin/credentials" replace />;
     }
-    if (user.role !== 'admin' && !location.pathname.startsWith('/settings')) {
+    if (user.role !== 'admin' && !isOnSetup) {
       return (
         <Routes>
           <Route element={<AppShell user={user} onLogout={handleLogout} />}>
@@ -100,13 +95,14 @@ function ProtectedRoutes() {
       <CommandPalette />
       <Routes>
         <Route element={<AppShell user={user} onLogout={handleLogout} />}>
-          <Route path="/admin" element={<Navigate to="/admin/credentials" replace />} />
           <Route
-            path="/admin/:tab"
-            element={user.role === 'admin' ? <AdminPage user={user} /> : <Navigate to="/tables" replace />}
+            path="/admin"
+            element={<Navigate to={`/admin/${defaultAdminTab(user.role)}`} replace />}
           />
-          <Route path="/admin/clickhouse" element={<Navigate to="/admin/credentials" replace />} />
+          <Route path="/admin/:tab" element={<AdminPage user={user} />} />
           <Route path="/admin/sources" element={<Navigate to="/admin/credentials" replace />} />
+          <Route path="/admin/environment" element={<Navigate to="/admin/system" replace />} />
+
           <Route index element={<Navigate to="/tables" replace />} />
           <Route path="/tables" element={<TablesListPage />} />
           <Route path="/tables/:database/:table" element={<TableDetailPage />} />
@@ -131,25 +127,6 @@ function ProtectedRoutes() {
 
           <Route path="/optimizer" element={<OptimizerPage />} />
           <Route path="/audit-log" element={<AuditLogPage />} />
-
-          <Route path="/settings" element={<SettingsLayout user={user} />}>
-            <Route index element={<Navigate to="/settings/clickhouse" replace />} />
-            <Route path="clickhouse" element={<SettingsClickHousePage user={user} />} />
-            <Route
-              path="users"
-              element={
-                user.role === 'admin' ? (
-                  <SettingsUsersPage user={user} />
-                ) : (
-                  <Navigate to="/settings/clickhouse" replace />
-                )
-              }
-            />
-            <Route path="sources" element={<SettingsSourcesPage />} />
-            <Route path="api-tokens" element={<SettingsApiTokensPage />} />
-            <Route path="kafka-brokers" element={<Navigate to="/settings/sources" replace />} />
-            <Route path="s3-buckets" element={<Navigate to="/settings/sources" replace />} />
-          </Route>
 
           <Route path="*" element={<PlaceholderPage section="404" />} />
         </Route>

@@ -1,7 +1,7 @@
 # golangci-lint v2 configuration for Sangam.
 # Run via `make lint` (uses a pinned go run @vX.Y.Z; no global install needed).
 #
-# Rationale lives in SECURITY.md / API_STANDARDS.md / CLAUDE.md §5.
+# Rationale lives in CLAUDE.md §5 and docs/decisions/.
 # We deliberately keep this set tight enough to catch real bugs and loose enough
 # that legacy code from the pre-redesign period can compile while module-by-module
 # cleanup brings it to spec.

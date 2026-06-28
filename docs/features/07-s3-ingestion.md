@@ -60,9 +60,9 @@ Bucket CRUD, preview, and pipeline-create endpoints exist (`internal/s3`); needs
 
 ## References
 
-- docs/phase-1.md §7
+ §7
 - docs/data-ingestion-and-schema-evolution.md (reference)
 
 ---
 
-_Spec for [issue #7](https://github.com/Hvij/Sangam/issues/7). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #7](https://github.com/Hvij/Sangam/issues/7). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

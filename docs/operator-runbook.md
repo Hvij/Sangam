@@ -35,8 +35,8 @@ Optional dev profile: `docker compose --profile dev up` also starts `temporal-we
 
 ### First run
 1. Log in at `http://localhost:3000` with the `.env` admin credentials.
-2. Settings → Clusters → Register your first ClickHouse target (pick flavor, enter connection, review capability probe).
-3. Settings → Users → add engineer/viewer users.
+2. Administration → ClickHouse → Register your first ClickHouse target (pick flavor, enter connection, review capability probe).
+3. Administration → Users → add engineer/viewer users.
 
 ---
 
@@ -131,7 +131,7 @@ docker compose up -d
 
 When *you* upgrade a managed ClickHouse target (e.g. enable replication, or move to a version that adds REFRESHABLE MV), Sangam's cached capability matrix is stale until the next 24h re-probe. Force it:
 
-- UI: Settings → Clusters → <cluster> → "Re-probe capabilities".
+- UI: Administration → ClickHouse → <cluster> → "Re-probe capabilities".
 - API: `POST /api/v1/clusters/:id/reprobe`.
 
 Newly-available features (e.g. refreshable MV management) appear once the probe reflects the new capability.
@@ -140,7 +140,7 @@ Newly-available features (e.g. refreshable MV management) appear once the probe 
 
 ## 8. Telemetry
 
-Off by default. To enable (anonymous, see [`decisions/0006-opt-in-telemetry.md`](decisions/0006-opt-in-telemetry.md)): Settings → System → toggle Telemetry. The page shows the exact payload before you opt in.
+Off by default. To enable (anonymous, see [`decisions/0006-opt-in-telemetry.md`](decisions/0006-opt-in-telemetry.md)): Administration → System → toggle Telemetry. The page shows the exact payload before you opt in.
 
 **Air-gapped installs**: do nothing. Sangam makes no outbound calls except to your configured ClickHouse / Kafka / S3. A blocked telemetry endpoint is a no-op, never an error.
 
@@ -170,7 +170,7 @@ Key alerts worth setting:
 |---|---|---|
 | `/readyz` shows `temporal: unavailable` | Temporal container not up / first-run schema setup still running | `docker compose logs temporal`; first boot can take ~30s. |
 | Login fails for admin | `.env` password mismatch or backend not restarted after edit | `docker compose up -d backend`. |
-| Cluster shows `✕ unreachable` | Network / credentials / TLS | Settings → Clusters → Test connection; check RFC 7807 detail. |
+| Cluster shows `✕ unreachable` | Network / credentials / TLS | Administration → ClickHouse → Test connection; check RFC 7807 detail. |
 | Optimizer "Apply" disabled | `mutations_visible=false` on that cluster (e.g. Cloud restriction) | Expected; apply the ALTER manually, or use a user with mutation privileges. |
 | Backfill not cancellable | `kill_query_privilege=false` (e.g. Cloud) | Expected; let it finish or stop it cluster-side. |
 | Encrypted credential errors after restore | Wrong `SANGAM_ENCRYPTION_KEY` | Restore aborts on fingerprint mismatch; supply the key that matches the backup. |

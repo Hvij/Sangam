@@ -26,9 +26,9 @@ Not started (web `admin`/`settings` feature folders exist as scaffolding).
 
 ## References
 
-- docs/phase-1.md §8 M7
+ §8 M7
 - CLAUDE.md §2.1
 
 ---
 
-_Spec for [issue #17](https://github.com/Hvij/Sangam/issues/17). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #17](https://github.com/Hvij/Sangam/issues/17). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

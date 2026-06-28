@@ -63,7 +63,7 @@ build-backend: ## Compile sangam-server and sangam-migrate.
 
 .PHONY: build-web
 build-web: ## Build the production web bundle.
-	cd web && pnpm install --frozen-lockfile && pnpm build
+	cd web && if command -v pnpm >/dev/null 2>&1; then pnpm install --frozen-lockfile && pnpm build; else npm install && npm run build; fi
 
 ##@ Quality gates
 
@@ -149,7 +149,7 @@ migrate-status: ## Show current vs target migration version.
 ##@ Docker Compose
 
 .PHONY: compose-up
-compose-up: ## Bring up the full stack (postgres + temporal + backend + web).
+compose-up: build-web ## Bring up the full stack (postgres + temporal + backend + web).
 	docker compose up --build -d
 
 .PHONY: compose-up-dev

@@ -48,7 +48,7 @@ func TestLoginFlow(t *testing.T) {
 	db := store.NewDB(pool)
 	chMgr := ch.NewManager(encKey)
 
-	handler := api.NewRouter(db, chMgr, config.Config{CORSOrigins: []string{"http://localhost:5173"}}, ws.NewHub(), nil)
+	handler := api.NewRouter(db, chMgr, config.Config{CORSOrigins: []string{"http://localhost:5173"}}, ws.NewHub(), nil, nil)
 
 	body, _ := json.Marshal(map[string]string{
 		"email":    "integration@test.local",

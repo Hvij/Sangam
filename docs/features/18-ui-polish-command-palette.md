@@ -27,9 +27,9 @@ Not started. Depends on the component library (#25) and shell (#23).
 
 ## References
 
-- docs/phase-1.md §8 M7
+ §8 M7
 - docs/ui-spec.md
 
 ---
 
-_Spec for [issue #18](https://github.com/Hvij/Sangam/issues/18). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #18](https://github.com/Hvij/Sangam/issues/18). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

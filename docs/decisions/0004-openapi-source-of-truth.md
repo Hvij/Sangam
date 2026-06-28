@@ -3,7 +3,7 @@
 - **Status**: Accepted (2026-05-26)
 - **Date**: 2026-05-26
 - **Decision-makers**: Harsh (Principal architecture review)
-- **Related**: `backend/api/openapi.yaml` (the spec), [`../API_STANDARDS.md`](../API_STANDARDS.md)
+- **Related**: `backend/api/openapi.yaml` (the spec)
 
 ---
 

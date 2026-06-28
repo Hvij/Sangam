@@ -357,15 +357,19 @@ func widen(a, b string) string {
 	return "String"
 }
 
-// DDLPlan is the three CREATE statements that materialise a Kafka pipeline.
+// DDLPlan is the CREATE statements that materialise a Kafka pipeline.
 type DDLPlan struct {
-	KafkaEngineSQL      string `json:"kafka_engine_sql"`
-	TargetTableSQL      string `json:"target_table_sql"`
-	MaterializedViewSQL string `json:"materialized_view_sql"`
+	KafkaEngineSQL          string `json:"kafka_engine_sql"`
+	TargetTableSQL          string `json:"target_table_sql"`
+	MaterializedViewSQL     string `json:"materialized_view_sql"`
+	DLQTableSQL             string `json:"dlq_table_sql"`
+	DLQMaterializedViewSQL  string `json:"dlq_materialized_view_sql"`
 	// Identifiers for follow-up calls (drop/recreate).
 	KafkaEngineTable string `json:"kafka_engine_table"`
 	MVName           string `json:"mv_name"`
 	TargetTable      string `json:"target_table"`
+	DLQTable         string `json:"dlq_table"`
+	DLQMVName        string `json:"dlq_mv_name"`
 }
 
 // DDLInput is the wizard's review payload.
@@ -502,18 +506,54 @@ func GeneratePlan(in DDLInput) DDLPlan {
 	)
 
 	mvSQL := fmt.Sprintf(
-		"CREATE MATERIALIZED VIEW IF NOT EXISTS %s TO %s\nAS SELECT * FROM %s",
+		"CREATE MATERIALIZED VIEW IF NOT EXISTS %s TO %s\n"+
+			"AS SELECT * EXCEPT(_error, _raw_message) FROM %s\nWHERE _error = ''",
 		mvName, target, kafkaTable,
 	)
 
+	dlqTable := DLQTableQualified(in)
+	dlqMV := fmt.Sprintf("%s.%s", quoteIdent(mvdb), quoteIdent(in.PipelineName+"_dlq"))
+	dlqTableSQL := fmt.Sprintf(
+		"CREATE TABLE IF NOT EXISTS %s\n(\n"+
+			"  `event_time` DateTime64(3) DEFAULT now64(3),\n"+
+			"  `topic` String,\n"+
+			"  `partition` UInt64,\n"+
+			"  `offset` UInt64,\n"+
+			"  `error` String,\n"+
+			"  `raw_message` String\n"+
+			")\nENGINE = MergeTree\nORDER BY (event_time, offset)\nTTL event_time + INTERVAL 30 DAY",
+		dlqTable,
+	)
+	dlqMVSQL := fmt.Sprintf(
+		"CREATE MATERIALIZED VIEW IF NOT EXISTS %s TO %s\n"+
+			"AS SELECT\n"+
+			"  now64(3) AS event_time,\n"+
+			"  _topic AS topic,\n"+
+			"  _partition AS partition,\n"+
+			"  _offset AS offset,\n"+
+			"  _error AS error,\n"+
+			"  _raw_message AS raw_message\n"+
+			"FROM %s\nWHERE length(_error) > 0",
+		dlqMV, dlqTable, kafkaTable,
+	)
+
 	return DDLPlan{
-		KafkaEngineSQL:      kafkaEngineSQL,
-		TargetTableSQL:      targetSQL,
-		MaterializedViewSQL: mvSQL,
-		KafkaEngineTable:    keng + "." + in.PipelineName,
-		MVName:              mvdb + "." + in.PipelineName,
-		TargetTable:         in.TargetDatabase + "." + in.TargetTable,
+		KafkaEngineSQL:         kafkaEngineSQL,
+		TargetTableSQL:           targetSQL,
+		MaterializedViewSQL:      mvSQL,
+		DLQTableSQL:              dlqTableSQL,
+		DLQMaterializedViewSQL:   dlqMVSQL,
+		KafkaEngineTable:         keng + "." + in.PipelineName,
+		MVName:                   mvdb + "." + in.PipelineName,
+		TargetTable:              in.TargetDatabase + "." + in.TargetTable,
+		DLQTable:                 strings.ReplaceAll(dlqTable, "`", ""),
+		DLQMVName:                mvdb + "." + in.PipelineName + "_dlq",
 	}
+}
+
+// DLQTableQualified returns the fully-qualified ClickHouse DLQ table name.
+func DLQTableQualified(in DDLInput) string {
+	return fmt.Sprintf("%s.%s", quoteIdent(in.TargetDatabase), quoteIdent(in.TargetTable+"_dlq"))
 }
 
 // buildColumns renders the shared column list used by both the Kafka engine table and
@@ -662,6 +702,7 @@ func buildEngineSettings(in DDLInput) []string {
 		fmt.Sprintf("  kafka_topic_list = '%s'", escapeSingle(in.Topic)),
 		fmt.Sprintf("  kafka_group_name = '%s'", escapeSingle(in.ConsumerGroup)),
 		"  kafka_format = 'JSONEachRow'",
+		"  kafka_handle_error_mode = 'stream'",
 		"  date_time_input_format = 'best_effort'",
 	}
 	for _, k := range allowedOptionalEngineSettings {

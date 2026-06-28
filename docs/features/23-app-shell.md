@@ -33,4 +33,4 @@ First pass exists (`AppShell.tsx`, `AppSidebar.tsx`, `AppTopbar.tsx`, `nav.ts`);
 
 ---
 
-_Spec for [issue #23](https://github.com/Hvij/Sangam/issues/23). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #23](https://github.com/Hvij/Sangam/issues/23). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

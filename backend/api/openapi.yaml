@@ -53,6 +53,98 @@ paths:
       responses:
         '200':
           description: OK
+  /api/v1/settings/system:
+    get:
+      summary: System info (admin)
+      description: Build metadata and encryption key fingerprint. Never returns the encryption key.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, build_sha, build_date, encryption_key_fingerprint]
+                properties:
+                  version: { type: string }
+                  build_sha: { type: string }
+                  build_date: { type: string }
+                  encryption_key_fingerprint: { type: string }
+        '403':
+          description: Forbidden
+  /api/v1/api-tokens:
+    get:
+      summary: List API tokens
+      description: Returns active personal access tokens for the current user. Admins see all admin-session tokens.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/APITokenListItem'
+        '401':
+          description: Unauthorized
+    post:
+      summary: Create API token
+      description: Issues a new bearer token for the current user. The plaintext token is returned once and cannot be retrieved again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scope]
+              properties:
+                name: { type: string }
+                scope:
+                  type: string
+                  enum: [read_only, read_write]
+                expires_in_days:
+                  type: integer
+                  minimum: 1
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, item]
+                properties:
+                  token: { type: string }
+                  item:
+                    $ref: '#/components/schemas/APITokenListItem'
+        '400':
+          description: Bad Request
+        '401':
+          description: Unauthorized
+  /api/v1/api-tokens/{id}:
+    delete:
+      summary: Revoke API token
+      description: Revokes a token owned by the caller. Admins may revoke any token.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: No Content
+        '400':
+          description: Bad Request
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '404':
+          description: Not Found
   /api/v1/tables:
     get:
       summary: List tables
@@ -63,3 +155,23 @@ paths:
       responses:
         '200':
           description: OK
+components:
+  schemas:
+    APITokenListItem:
+      type: object
+      required: [id, name, scope, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        scope:
+          type: string
+          enum: [read_only, read_write]
+        last_used_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time

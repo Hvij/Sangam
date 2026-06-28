@@ -108,15 +108,18 @@ sangam/
 ├── Makefile                        # dev/build/test targets
 │
 ├── docs/
-│   ├── README.md                   # docs index (start here) — maps every doc + "build next"
-│   ├── architecture.md             # deep technical spec
-│   ├── phase-1.md                  # concrete Phase 1 requirements + AC
+│   ├── index.md                    # docs index (start here) — vision + doc map
+│   ├── README.md                   # short pointer to index.md
+│   ├── TODO.md                     # lean checklist — what's left, in build order
+│   ├── architecture.md             # trimmed topology + key flows
 │   ├── ui-spec.md                  # screens, components, design tokens
-│   ├── roadmap.md                  # all phases
-│   ├── progress/                   # live per-functionality build tracker (README + one file each)
+│   ├── operator-runbook.md         # install, backup, upgrade, troubleshooting
+│   ├── roadmap.md                  # phases 2–5 (Phase 1 → feature specs)
+│   ├── features/                   # per-feature specs (one per GitHub issue) — README + NN-slug.md each
 │   ├── decisions/                  # ADRs (0001–0007)
 │   │   └── 0001-stack-selection.md
-│   └── {DATA_MODEL,SECURITY,API_STANDARDS,OBSERVABILITY,INFRASTRUCTURE}.md  # deep reference specs
+│   └── {workflows-dsl,clickhouse-capability-matrix,clickhouse-semi-structured-data-reference,
+│       data-ingestion-and-schema-evolution,multi-query-scheduler}.md  # normative / prior-art refs
 │
 ├── backend/
 │   ├── go.mod
@@ -245,7 +248,7 @@ These conventions are non-negotiable. Both Claude Design and Claude Code must fo
 ## 6. How Claude Code should work in this repo
 
 Pre-flight checks before any code generation:
-1. **Read this file end to end.** Then read `docs/architecture.md` for stack rationale and `docs/phase-1.md` for the current scope.
+1. **Read this file end to end.** Then read `docs/architecture.md` for stack rationale and `docs/features/` for current scope.
 2. **Check the module you're working in.** Module-local CLAUDE.md files override root conventions where they conflict.
 3. **Match existing patterns.** Before generating a new HTTP handler, read three existing handlers in `internal/api/`. Mirror their structure.
 4. **Generate from the OpenAPI spec.** New endpoint = add to `openapi.yaml` first, regenerate stubs with `oapi-codegen`, then fill in the handler.
@@ -256,14 +259,34 @@ Pre-flight checks before any code generation:
 
 When in doubt, **prefer fewer abstractions**. A 200-line handler that calls the database directly is fine if it's clear.
 
+### Common commands
+`make help` lists every target (dev / build / lint / test / codegen / migrate / compose). The ones you'll reach for:
+
+| Task | Command |
+|---|---|
+| Pre-PR gate (lint + vet + unit tests) | `make verify` |
+| Backend unit tests (race) | `make test-backend` |
+| Integration tests (testcontainers — needs Docker) | `make test-integration` |
+| **One Go test** | `cd backend && go test -run TestName ./internal/<pkg>/` (add `-tags=integration` for tagged tests) |
+| Fast local check (no Docker) | `cd backend && go build ./... && go vet ./... && gofmt -l internal/` |
+| Frontend typecheck | `cd web && npx tsc -p tsconfig.app.json --noEmit` |
+| Backend lint | `make lint-backend` (pins golangci-lint v2.1.6 via `go run` — don't trust a stray local binary; versions drift) |
+| Run / inspect the stack | `make compose-up`, `make compose-logs`, `make compose-ps`, `make compose-down` |
+| Migrations | `make migrate-up` / `migrate-down` / `migrate-status` |
+| Codegen | `make api` (OpenAPI→Go+TS); `make sqlc` (deferred — store is hand-written `pgx` today) |
+
+- Integration tests sit behind the `integration` build tag and need Docker; plain `go test ./...` skips them.
+- `gofmt` is the reliable local format gate — but several **legacy files predate it**, so format only files you touch (`gofmt -w <file>`), don't bulk-format.
+- Web tooling is **pnpm** (per the Makefile).
+
 ### Hot reload (development)
 - Backend: `cd backend && air` — watches Go files, restarts on save.
 - Frontend: `cd web && pnpm dev` — Vite dev server with HMR on `:5173`, proxies `/api` to `:8080`.
 - Postgres runs as docker-compose service with persistent volumes.
 
 ### Build (production)
-- `make build` builds both Docker images.
-- `make compose-up` starts the stack on localhost.
+- `make build` compiles the Go binaries (`sangam-server`, `sangam-migrate`) and the web bundle.
+- `make compose-up` builds the Docker images and starts the stack on localhost.
 - Multi-arch builds (`linux/amd64`, `linux/arm64`) are CI-only via `docker buildx`.
 
 ---
@@ -286,13 +309,14 @@ When generating UI mockups, design artifacts, or component drafts in claude.ai a
 
 | File | Read when |
 |---|---|
-| [`docs/README.md`](docs/README.md) | **Start here** — index of every doc + what to build next. |
-| [`docs/progress/`](docs/progress/) | Live per-functionality build status (resume work here). |
-| [`docs/architecture.md`](docs/architecture.md) | Designing data models, stack decisions, module boundaries. |
-| [`docs/phase-1.md`](docs/phase-1.md) | Building Phase 1 features. Has acceptance criteria. |
+| [`docs/index.md`](docs/index.md) | **Start here** — vision, navigation, doc map. |
+| [`docs/TODO.md`](docs/TODO.md) | Live checklist — what's left, in build order (resume work here). |
+| [`docs/features/`](docs/features/README.md) | Per-feature specs (one per GitHub issue): scope, AC, current state, key files. |
+| [`docs/architecture.md`](docs/architecture.md) | System topology and key flows (trimmed integration view). |
 | [`docs/ui-spec.md`](docs/ui-spec.md) | Generating UI mockups or component drafts. |
-| [`docs/roadmap.md`](docs/roadmap.md) | Understanding what comes after Phase 1. |
+| [`docs/roadmap.md`](docs/roadmap.md) | Phases 2–5 (Phase 1 detail in feature specs). |
 | [`docs/decisions/`](docs/decisions/) | Architectural decisions and their rationale (ADRs 0001–0007). |
+| [`docs/operator-runbook.md`](docs/operator-runbook.md) | Production ops, backup, upgrade, alerts. |
 
 ---
 
@@ -332,4 +356,16 @@ Use `SANGAM_<VAR>_FILE=/path/to/secret` for any of the above to read from a Dock
 `[2026-05-18]` Initial CLAUDE.md.
 `[2026-05-19]` MV registry no longer cached in Postgres — live reads from `system.tables`. Admin credentials moved to `.env`. Kafka and S3 ingestion moved into Phase 1 (was Phase 2). Multi-SQL DBT-style modeling added to Phase 1.5.
 `[2026-05-26]` Principal architecture review. Right-sized for the real constraints (self-hosted OSS, 1–10 deployments, <50 users, no compliance regime). Three foundational shifts: (1) **Temporal embedded** as the workflow engine — replaces the bespoke YAML DAG engine on River; River retained for non-workflow ops jobs only; (2) **Multi-cluster is now a first-class primitive** — every domain entity carries `cluster_id`, cluster registration runs a capability probe (standalone / replicated / Cloud), DDL generation branches on capability flags, not flavor; (3) **OpenAPI 3.1 is the single source of truth** — CI lint gate fails on spec/route drift, both Go server stubs and TS client are generated from it. Multi-region, multi-tenant central control plane, microservice extraction, and plugin runtime are explicit non-goals. ADRs added: `docs/decisions/0001`–`0006`. See `docs/decisions/0005-no-saas-no-multi-region.md` for the reconciliation.
-`[2026-06-04]` Phase-1 execution pass + doc reconciliation. **Workflow engine moved to Phase 1.5** (Temporal enters the stack with it; Phase 1 MV backfill is a River job). **Admin env vars are `SANGAM_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD`** (not `SANGAM_ADMIN_*`); env-only admin implemented via a `Provider` chain (no admin row in Postgres). **sqlc adoption deferred** — `internal/store` is hand-written `pgx` for now; match it. **Postgres affirmed as the single state store** (ADR `0007`); ClickHouse instances are pure managed targets. Build proceeds **one functionality at a time** with live status in `docs/progress/`. Docs consolidated (removed `IMPLEMENTATION.md`/`phase1.md`/`openapi-stub.md`; added `docs/README.md` index). Kafka ingestion verified end-to-end on `catalog_orders`.
+`[2026-06-04]` Phase-1 execution pass + doc reconciliation. **Workflow engine moved to Phase 1.5** (Temporal enters the stack with it; Phase 1 MV backfill is a River job). **Admin env vars are `SANGAM_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD`** (not `SANGAM_ADMIN_*`); env-only admin implemented via a `Provider` chain (no admin row in Postgres). **sqlc adoption deferred** — `internal/store` is hand-written `pgx` for now; match it. **Postgres affirmed as the single state store** (ADR `0007`); ClickHouse instances are pure managed targets. Build proceeds **one functionality at a time** with live status in [`docs/TODO.md`](docs/TODO.md). Docs consolidated (removed `IMPLEMENTATION.md`/`phase1.md`/`openapi-stub.md`; added docs index). Kafka ingestion verified end-to-end on `catalog_orders`.
+`[2026-06-13]` Docs restructure. Added a single lean **`docs/PRD.md`** (vision + feature catalogue) and a lean **`docs/TODO.md`** (what's left, in build order). Added **`docs/features/`** — one spec per GitHub issue (1–28: scope, AC, current state, key files), the detailed layer PRD/TODO link to. **`docs/progress/` retired** — its state folded into `docs/TODO.md` + `docs/features/`. The two external prior-art docs are **kept at their paths** (issues #7/#8/#21 link to them) and labeled as reference: `data-ingestion-and-schema-evolution.md` (hk-events S3 ingest + schema evolution → features #7/#8) and `multi-query-scheduler.md` (BrightLife master-tables multi-SQL build-and-swap → feature #21).
+`[2026-06-28]` Docs consolidation: **`docs/index.md`** is the master index; removed redundant top-level docs (PRD, phase-1, API_STANDARDS, INFRASTRUCTURE, OBSERVABILITY, INSTALL, SECURITY, DATA_MODEL, telemetry-payload) after merging into features/, decisions/, index, README, operator-runbook. Phase 1 AC live in feature specs #1–#28.
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

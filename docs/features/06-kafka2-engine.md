@@ -32,4 +32,4 @@ DDL generator currently emits classic `ENGINE = Kafka`. Depends on the capabilit
 
 ---
 
-_Spec for [issue #6](https://github.com/Hvij/Sangam/issues/6). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #6](https://github.com/Hvij/Sangam/issues/6). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

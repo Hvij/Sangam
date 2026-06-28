@@ -31,8 +31,8 @@ Deferred to Phase 1.5 (moved out of Phase 1 on 2026-06-03). Existing `internal/w
 
 - docs/decisions/0002-embed-temporal.md
 - docs/workflows-dsl.md
-- docs/phase-1.md §4-5
+ §4-5
 
 ---
 
-_Spec for [issue #20](https://github.com/Hvij/Sangam/issues/20). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #20](https://github.com/Hvij/Sangam/issues/20). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

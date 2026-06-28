@@ -133,6 +133,9 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusInternalServerError, "internal", "Internal error", "")
 		return
 	}
+	if csrf, err := auth.NewCSRFToken(); err == nil {
+		SetCSRFCookie(w, csrf)
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     auth.SessionCookieName,
 		Value:    token,
@@ -153,6 +156,9 @@ func (h *AuthHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.SessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 	})
+	http.SetCookie(w, &http.Cookie{
+		Name: auth.CSRFCookieName, Value: "", Path: "/", MaxAge: -1,
+	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -163,6 +169,11 @@ func (h *AuthHandlers) Me(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		WriteProblem(w, r, http.StatusUnauthorized, "unauthorized", "Not authenticated", "")
 		return
+	}
+	if _, err := r.Cookie(auth.CSRFCookieName); err != nil {
+		if csrf, csrfErr := auth.NewCSRFToken(); csrfErr == nil {
+			SetCSRFCookie(w, csrf)
+		}
 	}
 	if u.IsAdminSession {
 		writeJSON(w, http.StatusOK, userResponse{Email: u.Email, Name: u.Name, Role: u.Role})

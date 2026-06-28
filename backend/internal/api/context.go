@@ -22,6 +22,9 @@ type UserContext struct {
 	Role               string
 	MustChangePassword bool
 	IsAdminSession     bool
+	AuthMethod         string // "session" or "bearer"
+	APITokenID         ulid.ID
+	TokenScope         string // read_only | read_write; empty for session auth
 }
 
 // WithRequestID attaches a request ID to context.

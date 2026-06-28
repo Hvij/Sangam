@@ -29,8 +29,8 @@ list/get/create/drop/backfill/health/lineage endpoints exist. Live reads from `s
 
 ## References
 
-- docs/phase-1.md §3
+ §3
 
 ---
 
-_Spec for [issue #4](https://github.com/Hvij/Sangam/issues/4). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #4](https://github.com/Hvij/Sangam/issues/4). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

@@ -33,4 +33,4 @@ Not started. Build after S3/Kafka.
 
 ---
 
-_Spec for [issue #9](https://github.com/Hvij/Sangam/issues/9). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #9](https://github.com/Hvij/Sangam/issues/9). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

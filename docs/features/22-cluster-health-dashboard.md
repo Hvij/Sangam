@@ -27,9 +27,9 @@ Deferred to Phase 1.5; not started.
 
 ## References
 
-- docs/phase-1.md §11.2
+ §11.2
 - #14 (alerting)
 
 ---
 
-_Spec for [issue #22](https://github.com/Hvij/Sangam/issues/22). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #22](https://github.com/Hvij/Sangam/issues/22). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

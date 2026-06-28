@@ -28,8 +28,8 @@ tables/columns/detail endpoints exist; needs audit and per-cluster rescoping (de
 
 ## References
 
-- docs/phase-1.md §2.3
+ §2.3
 
 ---
 
-_Spec for [issue #3](https://github.com/Hvij/Sangam/issues/3). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #3](https://github.com/Hvij/Sangam/issues/3). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

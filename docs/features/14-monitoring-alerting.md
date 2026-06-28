@@ -29,8 +29,8 @@ Not started; layers on the M2/M5/M6 health probes.
 ## References
 
 - docs/roadmap.md Phase 3 'Alerting rules'
-- docs/phase-1.md §3, §6-7
+ §3, §6-7
 
 ---
 
-_Spec for [issue #14](https://github.com/Hvij/Sangam/issues/14). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #14](https://github.com/Hvij/Sangam/issues/14). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

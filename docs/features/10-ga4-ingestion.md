@@ -33,4 +33,4 @@ Not started. Confirm v1 mode before build.
 
 ---
 
-_Spec for [issue #10](https://github.com/Hvij/Sangam/issues/10). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #10](https://github.com/Hvij/Sangam/issues/10). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

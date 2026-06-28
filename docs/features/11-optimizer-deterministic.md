@@ -28,9 +28,9 @@ findings/scans/apply/dismiss endpoints exist (`internal/optimizer`); needs audit
 
 ## References
 
-- docs/phase-1.md §8
+ §8
 - docs/architecture.md §14.2
 
 ---
 
-_Spec for [issue #11](https://github.com/Hvij/Sangam/issues/11). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #11](https://github.com/Hvij/Sangam/issues/11). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

@@ -31,4 +31,4 @@ Cross-cutting live-update behaviors built once: TanStack Query polling presets, 
 
 ---
 
-_Spec for [issue #27](https://github.com/Hvij/Sangam/issues/27). Status lives here and in [TODO.md](../../TODO.md); vision in [PRD.md](../../PRD.md)._
+_Spec for [issue #27](https://github.com/Hvij/Sangam/issues/27). Status: [TODO.md](../TODO.md); see [index.md](../index.md)._

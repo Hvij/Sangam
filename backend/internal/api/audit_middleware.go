@@ -31,8 +31,12 @@ func AuditMiddleware(db *store.DB) func(http.Handler) http.Handler {
 			actorKind := "system"
 			actorEmail := ""
 			if u, ok := UserFromContext(r.Context()); ok {
-				actorKind = "user"
 				actorEmail = u.Email
+				if u.AuthMethod == "bearer" {
+					actorKind = "api_token"
+				} else {
+					actorKind = "user"
+				}
 				// The env-admin has no users row, so leave actor_user_id null.
 				if !u.IsAdminSession {
 					id := u.ID

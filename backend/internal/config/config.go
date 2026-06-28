@@ -24,6 +24,7 @@ type Config struct {
 	BootstrapEmail      string
 	BootstrapPassword   string
 	ExposeLoginDefaults bool
+	TelemetryEnabled    bool
 }
 
 // Load reads configuration from optional .env file and environment variables.
@@ -40,6 +41,7 @@ func Load() (Config, error) {
 	v.SetDefault("MIGRATIONS_PATH", "migrations")
 	v.SetDefault("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173")
 	v.SetDefault("EXPOSE_LOGIN_DEFAULTS", true)
+	v.SetDefault("TELEMETRY_ENABLED", false)
 
 	encKeyB64 := v.GetString("ENCRYPTION_KEY")
 	if encKeyB64 == "" {
@@ -76,6 +78,7 @@ func Load() (Config, error) {
 		BootstrapEmail:      v.GetString("BOOTSTRAP_ADMIN_EMAIL"),
 		BootstrapPassword:   v.GetString("BOOTSTRAP_ADMIN_PASSWORD"),
 		ExposeLoginDefaults: v.GetBool("EXPOSE_LOGIN_DEFAULTS"),
+		TelemetryEnabled:    v.GetBool("TELEMETRY_ENABLED"),
 	}, nil
 }
 

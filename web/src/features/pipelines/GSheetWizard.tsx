@@ -110,7 +110,7 @@ export function GSheetWizard() {
         <Card>
           <h3>Pick a connection</h3>
           <p style={{ color: 'var(--text-muted)' }}>
-            Register service-account JSON under Administration → Sources or Settings → Sources first.
+            Register service-account JSON under Administration → Credentials first.
           </p>
           {!connections.data?.items?.length ? (
             <p style={{ color: 'var(--text-muted)', marginTop: 12 }}>No connections found. Add one before continuing.</p>

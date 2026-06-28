@@ -39,6 +39,13 @@
   /* Shadows */
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.05);
   --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+
+  /* Aliases (legacy inline styles) */
+  --border-subtle: var(--border-default);
+  --accent: var(--accent-primary);
+  --danger: var(--status-danger);
+  --text-default: var(--text-primary);
+  --warning: var(--status-warning);
 }
 
 .sg-dark {
@@ -59,6 +66,11 @@
   --status-danger: #D87878; --status-danger-bg: #321A1A;
   --status-info: #6BA8DE; --status-info-bg: #14283C;
   --status-neutral: #B4B2A9; --status-neutral-bg: #2C2C28;
+  --border-subtle: var(--border-default);
+  --accent: var(--accent-primary);
+  --danger: var(--status-danger);
+  --text-default: var(--text-primary);
+  --warning: var(--status-warning);
 }
 
 /* Sangam app frame — rendered inside DCArtboards */
@@ -427,5 +439,36 @@
 .sg-stack-md > * + * { margin-top: 16px; }
 .sg-stack-lg > * + * { margin-top: 24px; }
 .sg-truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Skeleton loading */
+.sg-skeleton {
+  display: inline-block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--border-default) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: sg-skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes sg-skeleton-pulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Modal */
+.sg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(26, 26, 24, 0.45);
+}
+.sg-modal {
+  width: 100%;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  box-shadow: var(--shadow-md);
+}
 
 /* For the dark mode artboards we apply class to body of frame */
