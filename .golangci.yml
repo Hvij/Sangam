@@ -1,0 +1,286 @@
+# golangci-lint v2 configuration for Sangam.
+# Run via `make lint` (uses a pinned go run @vX.Y.Z; no global install needed).
+#
+# Rationale lives in CLAUDE.md §5 and docs/decisions/.
+# We deliberately keep this set tight enough to catch real bugs and loose enough
+# that legacy code from the pre-redesign period can compile while module-by-module
+# cleanup brings it to spec.
+
+version: "2"
+
+run:
+  timeout: 5m
+  go: "1.26"
+  modules-download-mode: vendor
+  tests: true
+  allow-parallel-runners: true
+
+output:
+  formats:
+    text:
+      path: stdout
+      colors: true
+  sort-order:
+    - linter
+    - file
+
+linters:
+  default: none
+  enable:
+    # Correctness / standard
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - errorlint
+    - nilnil
+    - contextcheck
+    - bodyclose
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - exhaustive
+    # Style / consistency
+    - gocritic
+    - gocyclo
+    - prealloc
+    - revive
+    - unconvert
+    - whitespace
+    # Security
+    - gosec
+    # Architectural guardrails
+    - forbidigo
+    - depguard
+    # NB: `misspell` deliberately disabled — the existing codebase uses some
+    # British English spellings ("summarise", "materialise", "honour") that we
+    # do not consider bugs. Spelling concerns belong in copy-editing, not CI.
+
+  settings:
+    errcheck:
+      check-blank: true
+      check-type-assertions: true
+      exclude-functions:
+        # http.ResponseWriter Write returns err that's almost never actionable;
+        # we wrap meaningfully-actionable writers in helpers.
+        - (net/http.ResponseWriter).Write
+        - fmt.Fprint
+        - fmt.Fprintln
+        - fmt.Fprintf
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment   # often noisy and not impactful at our scale
+
+    staticcheck:
+      checks:
+        - all
+        - "-ST1000"   # package comment in main is fine
+        - "-ST1003"   # we allow some legacy naming during evolution
+
+    revive:
+      severity: warning
+      enable-all-rules: false
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+          arguments: ["disableStutteringCheck"]
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+          disabled: true   # noisy on interface implementations
+        - name: var-declaration
+        - name: var-naming
+
+    gocyclo:
+      min-complexity: 20
+
+    exhaustive:
+      default-signifies-exhaustive: true
+
+    gosec:
+      excludes:
+        - G115   # integer overflow conversion (high false-positive rate)
+        - G404   # math/rand for non-crypto (we use crypto/rand where it matters)
+      severity: medium
+      confidence: medium
+
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+      disabled-checks:
+        - hugeParam        # would push us to pointer-receivers everywhere
+        - rangeValCopy     # ditto
+        - paramTypeCombine # noisy
+
+    forbidigo:
+      forbid:
+        # Force log/slog everywhere.
+        - pattern: '^log\.(Print|Printf|Println|Fatal|Fatalf|Panic|Panicf)$'
+          msg: "use log/slog from internal/obs, not the standard log package"
+        # Force the project's structured ULID type.
+        - pattern: '^github\.com/google/uuid\.'
+          msg: "use github.com/sangam/sangam/backend/internal/ulid for identifiers"
+        # Force the project ClickHouse adapter.
+        - pattern: '^database/sql\.Open\("clickhouse"'
+          msg: "use internal/ch (clickhouse-go native protocol) — see CLAUDE.md §6"
+        # Forbidden dep imports (legacy patterns we deliberately don't allow).
+        - pattern: '^github\.com/sirupsen/logrus'
+        - pattern: '^github\.com/jinzhu/gorm'
+        - pattern: '^gorm\.io/'
+        - pattern: '^entgo\.io/ent'
+      analyze-types: true
+
+    depguard:
+      rules:
+        # Enforce module-import direction (the matrix in ARCHITECTURE.md §7).
+        # Strict mode lands in module P0-8 (architectural fitness tests);
+        # this rule is the baseline so new code can't regress.
+        "internal-api-cannot-import-store":
+          list-mode: lax
+          files:
+            - "**/internal/api/**"
+            - "!**/internal/api/gen/**"
+          deny:
+            - pkg: "github.com/sangam/sangam/backend/internal/store"
+              desc: "api handlers must go through a domain package, not directly to store"
+
+  exclusions:
+    presets:
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # ---------- universal ----------
+      - path: _test\.go
+        linters:
+          - gocyclo
+          - errcheck
+          - gosec
+          - bodyclose
+          - noctx
+          - contextcheck
+      - path: \.gen\.go$
+        linters:
+          - all
+      - path: backend/vendor/
+        linters:
+          - all
+      - path: backend/internal/store/.*\.go$
+        linters:
+          - revive
+          - gocritic
+          - gosec
+      - path: cmd/server/main\.go
+        linters:
+          - gocyclo
+          - revive
+
+      # ---------- legacy ratchet (pre-2026-05-26 redesign) ----------
+      # Each block below excludes specific linters from a legacy package.
+      # Owner: the M-x module that refactors the package will retire its block.
+      # NEW code (anywhere not listed below) gets the full ruleset.
+
+      # Style/correctness amnesty list — the legacy paths below predate the
+      # 2026-05-26 redesign. Each subsequent M-x module owns the cleanup for
+      # the package(s) it touches and is expected to remove its line here.
+      #
+      # Linters NOT excluded for legacy paths (i.e. these still apply):
+      #   depguard (architectural deny rules), forbidigo (forbidden imports),
+      #   gosec (security), unused, ineffassign, nilnil, contextcheck, noctx,
+      #   unconvert, exhaustive, whitespace, sqlclosecheck, rowserrcheck.
+
+      # internal/api/* — owner: M1-5 (scoping mw), M1-8 (tables), M2..M7 (per-module).
+      # depguard intentionally excluded here: api→store direct calls exist
+      # pervasively in legacy handlers; M1-5 introduces the domain layer and
+      # M2..M7 retire the bypass.
+      - path: backend/internal/api/.*\.go$
+        linters: [depguard, errcheck, govet, revive, gocritic, staticcheck, gocyclo, prealloc, errorlint, bodyclose]
+
+      - path: backend/cmd/(migrate|server)/main\.go
+        linters: [revive, govet, gocritic, errcheck]
+
+      # internal/auth — owner: M1-2 (Provider seam).
+      - path: backend/internal/auth/.*\.go$
+        linters: [revive, govet, errcheck, gocritic]
+
+      # internal/bootstrap — owner: M1-2.
+      - path: backend/internal/bootstrap/.*\.go$
+        linters: [revive, govet, errcheck]
+
+      # internal/ch — owner: M1-3 (per-cluster pool registry).
+      - path: backend/internal/ch/.*\.go$
+        linters: [revive, errcheck, govet, gocritic]
+
+      # internal/config — owner: M1-1.
+      - path: backend/internal/config/.*\.go$
+        linters: [revive, staticcheck]
+
+      # internal/crypto — owner: M1-2 (dual-key rotation).
+      - path: backend/internal/crypto/.*\.go$
+        linters: [revive]
+
+      # internal/jobs — owner: M3+ (workflow workers retire to Temporal; ops jobs reorganise).
+      - path: backend/internal/jobs/.*\.go$
+        linters: [revive, govet, errcheck, gocritic]
+
+      # internal/kafka — owner: M5-2 (schema sampler + DDL predictor).
+      - path: backend/internal/kafka/.*\.go$
+        linters: [revive, errcheck, gosec, govet]
+
+      # internal/migrate — owner: M1-1.
+      - path: backend/internal/migrate/.*\.go$
+        linters: [revive]
+
+      # internal/mv — owner: M2-1..M2-5.
+      - path: backend/internal/mv/.*\.go$
+        linters: [revive, errcheck, govet, gocritic]
+
+      # internal/optimizer — owner: M7-1..M7-3.
+      - path: backend/internal/optimizer/.*\.go$
+        linters: [revive, prealloc, errcheck, govet]
+
+      # internal/s3 — owner: M6-1..M6-5.
+      - path: backend/internal/s3/.*\.go$
+        linters: [revive, errcheck, gosec, govet]
+
+      # internal/store/* — sqlc-generated + thin hand-written db.go.
+      # Owner: M1-1 (sqlc refresh) + per-domain modules.
+      - path: backend/internal/store/.*\.go$
+        linters: [revive, gocritic, gosec, errorlint, govet, errcheck, staticcheck, prealloc]
+
+      # internal/ulid — owner: M1-1 (small; add doc comment + tidy).
+      - path: backend/internal/ulid/.*\.go$
+        linters: [revive]
+
+      # internal/workflow — owner: M3-1..M3-6 (full rewrite to Temporal compiler).
+      - path: backend/internal/workflow/.*\.go$
+        linters: [revive, prealloc, staticcheck, errcheck, govet, gocritic]
+
+      # internal/ws — owner: dedicated WS-1 module before M3-6
+      # (migrate nhooyr.io/websocket → github.com/coder/websocket).
+      - path: backend/internal/ws/.*\.go$
+        linters: [staticcheck, revive]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

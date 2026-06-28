@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Sangam — Design</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="tokens.css"/>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; }
+  #root { height: 100%; }
+  /* Force fonts to use the Sangam stack inside design canvas regardless of canvas defaults */
+  .sg-frame { font-family: 'Inter', sans-serif; }
+  .sg-mono, .sg-mono * { font-family: 'JetBrains Mono', ui-monospace, monospace !important; }
+
+  /* Caption styling within DC */
+  .sg-caption {
+    font-family: 'Inter', sans-serif;
+    font-size: 12px;
+    color: rgba(60,50,40,0.7);
+    line-height: 1.5;
+    max-width: 320px;
+    padding: 0 4px;
+  }
+  .sg-caption strong { color: rgba(40,30,20,0.95); font-weight: 500; }
+  .sg-spin { animation: sg-spin-anim 1.2s linear infinite; }
+  @keyframes sg-spin-anim { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="design-canvas.jsx"></script>
+<script type="text/babel" src="icons.jsx"></script>
+<script type="text/babel" src="shell.jsx"></script>
+<script type="text/babel" src="screens-p1a.jsx"></script>
+<script type="text/babel" src="screens-p1b.jsx"></script>
+<script type="text/babel" src="screens-p1c.jsx"></script>
+<script type="text/babel" src="screens-lt.jsx"></script>
+<script type="text/babel" src="screens-extras.jsx"></script>
+<script type="text/babel" src="screens-admin.jsx"></script>
+<script type="text/babel" src="screens-ingestion.jsx"></script>
+
+<script type="text/babel">
+  const { TablesList, WorkflowDetailDef, RunDetail } = window.P1;
+  const { MVList, MVDetail, OptimizerPage, Login, AuditPage } = window.P1B;
+  const { WorkflowsList, QueriesPage, SettingsPage, NewMVWizard } = window.P1C;
+  const { PipelinesList, SchemaDrift, Lineage, MultiCluster } = window.LT;
+  const { CmdK, EmptyWorkflows, NewKafkaPipeline, AlertingRules } = window.EX;
+  const { AdminOverview, ClickHouseCredentials, UsersAndAccess, Sources } = window.ADM;
+  const { IngestionOverview, NewS3Pipeline, NewS3PipelineUpsert, PipelineDetailKafka } = window.ING;
+  const I = window.SgI;
+
+  // Stateful variants
+  const ClickHouseCredsRotating = () => <ClickHouseCredentials rotating/>;
+  const UsersAndAccessAdding = () => <UsersAndAccess adding/>;
+
+  // A small "design system summary" tile to live at top of canvas
+  const Cover = () => (
+    <div style={{
+      width: '100%', height: '100%',
+      background: '#FAFAF8',
+      display: 'flex', flexDirection: 'column',
+      padding: '48px 56px',
+      fontFamily: 'Inter',
+      color: '#1A1A18',
+      position: 'relative',
+      overflow: 'hidden',
+    }}>
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 12, opacity: 0.5,
+        backgroundImage:
+          'radial-gradient(circle at 4px 6px, #D3D1C7 1px, transparent 1.4px), linear-gradient(45deg, transparent 46%, #D3D1C7 46%, #D3D1C7 54%, transparent 54%)',
+        backgroundSize: '16px 12px, 16px 12px',
+        backgroundPosition: '0 0, 8px 0',
+      }}/>
+      <div style={{ position: 'relative', display: 'inline-block', fontSize: 36, fontWeight: 500, lineHeight: 1, paddingBottom: 6 }}>
+        Sangam
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, background: '#993C1D', borderRadius: 2 }}/>
+      </div>
+      <div style={{ marginTop: 16, fontSize: 18, color: '#5F5E5A', maxWidth: 720, lineHeight: 1.5 }}>
+        ClickHouse control plane.  संगम — the confluence where Kafka streams, S3 buckets, materialized views, workflows, and observability meet.
+      </div>
+
+      {/* Stack chips */}
+      <div style={{ marginTop: 24, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        {[
+          ['Go 1.26',       '#0F6E56'],
+          ['Postgres 18',   '#185FA5'],
+          ['React 19',      '#993C1D'],
+          ['ClickHouse 25.3', '#1A1A18'],
+          ['Docker Compose', '#5F5E5A'],
+        ].map(([t, c]) => (
+          <span key={t} style={{
+            fontFamily: 'JetBrains Mono', fontSize: 11.5,
+            padding: '4px 9px', borderRadius: 4,
+            background: '#FFFFFF', border: `1px solid ${c}22`,
+            color: c, letterSpacing: '0.01em',
+          }}>{t}</span>
+        ))}
+      </div>
+
+      <div style={{ marginTop: 40, display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 24, fontSize: 14, color: '#5F5E5A', maxWidth: 1100 }}>
+        <div>
+          <div style={{ fontSize: 11.5, color: '#993C1D', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8, fontWeight: 500 }}>Phase 1 · priority</div>
+          <div style={{ fontSize: 15, color: '#1A1A18', fontWeight: 500, marginBottom: 6 }}>Ingestion — Kafka &amp; S3</div>
+          <p style={{ margin: 0 }}>Sample → infer → generate the native Kafka engine + MV + MergeTree stack. S3 path patterns with three upsert strategies. Schema drift queued for approval.</p>
+        </div>
+        <div>
+          <div style={{ fontSize: 11.5, color: '#993C1D', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8, fontWeight: 500 }}>Phase 1 · priority</div>
+          <div style={{ fontSize: 15, color: '#1A1A18', fontWeight: 500, marginBottom: 6 }}>Admin — credentials &amp; RBAC</div>
+          <p style={{ margin: 0 }}>Env-controlled bootstrap admin. ClickHouse credentials encrypted with AES-256-GCM, rotated in-place. Role matrix across Admin / Engineer / Viewer.</p>
+        </div>
+        <div>
+          <div style={{ fontSize: 11.5, color: '#888780', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Phase 1 · data &amp; ops</div>
+          <div style={{ fontSize: 15, color: '#1A1A18', fontWeight: 500, marginBottom: 6 }}>Tables, MVs, workflows, optimizer</div>
+          <p style={{ margin: 0 }}>Live MV registry from system.tables. YAML workflow DAGs with live logs. Deterministic optimizer findings. Audit log. Long-term: lineage, catalog, multi-cluster.</p>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 64, display: 'flex', gap: 56, alignItems: 'flex-start' }}>
+        {/* Color palette */}
+        <div>
+          <div style={{ fontSize: 11.5, color: '#888780', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 10 }}>Palette</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {[
+              ['#0F6E56', 'accent · teal'],
+              ['#993C1D', 'wordmark · sienna'],
+              ['#1A1A18', 'ink'],
+              ['#FAFAF8', 'paper'],
+              ['#F1EFE8', 'sand'],
+              ['#3B6D11', 'success'],
+              ['#854F0B', 'warning'],
+              ['#A32D2D', 'danger'],
+              ['#185FA5', 'info'],
+            ].map(([c, l]) => (
+              <div key={c} style={{ textAlign: 'center', fontSize: 10, color: '#888780', fontFamily: 'JetBrains Mono' }}>
+                <div style={{ width: 48, height: 48, background: c, borderRadius: 6, border: '1px solid rgba(0,0,0,.06)', marginBottom: 6 }}/>
+                {c}
+                <div style={{ fontFamily: 'Inter', marginTop: 2 }}>{l}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+        {/* Type */}
+        <div>
+          <div style={{ fontSize: 11.5, color: '#888780', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 10 }}>Type</div>
+          <div style={{ fontSize: 22, fontWeight: 500 }}>Inter · 400 / 500</div>
+          <div style={{ fontFamily: 'JetBrains Mono', fontSize: 18, marginTop: 8, color: '#5F5E5A' }}>JetBrains Mono · 400 / 500</div>
+          <div style={{ fontSize: 12, color: '#888780', marginTop: 12, maxWidth: 360 }}>
+            No bold. Sentence case everywhere. SQL, ULIDs, query_ids, table names — always mono. Numbers tabular.
+          </div>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 'auto', fontSize: 12, color: '#888780', display: 'flex', alignItems: 'center', gap: 16 }}>
+        <span>30 artboards · Phase 1 priority + long-term · 1440 × 900 desktop</span>
+        <span style={{ marginLeft: 'auto' }}>
+          Pan with space-drag · scroll to zoom · click an artboard to focus
+        </span>
+      </div>
+
+      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 12, opacity: 0.5,
+        backgroundImage:
+          'radial-gradient(circle at 4px 6px, #D3D1C7 1px, transparent 1.4px), linear-gradient(45deg, transparent 46%, #D3D1C7 46%, #D3D1C7 54%, transparent 54%)',
+        backgroundSize: '16px 12px, 16px 12px',
+        backgroundPosition: '0 0, 8px 0',
+      }}/>
+    </div>
+  );
+
+  // Dark mode variant of Run Detail — same component, wrapped in dark class
+  const DarkRunDetail = () => (
+    <div className="sg-dark" style={{ height: '100%' }}>
+      <RunDetail/>
+    </div>
+  );
+
+  const { DesignCanvas, DCSection, DCArtboard } = window;
+
+  function App() {
+    return (
+      <DesignCanvas
+        sidecarPath=".design-canvas.state.json"
+        defaults={{ camera: { x: 0, y: 0, zoom: 0.38 } }}
+      >
+        <DCSection id="intro" title="Sangam · design system" subtitle="ClickHouse control plane · React 19 · Postgres 18 · Go 1.26 · 30 artboards">
+          <DCArtboard id="cover" label="Cover" width={1440} height={900}><Cover/></DCArtboard>
+          <DCArtboard id="login" label="Login · auth shell" width={1200} height={800}><Login/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="ingestion" title="★ Phase 1 priority · ingestion" subtitle="Kafka + S3 pipelines · sample → infer → generate native ClickHouse stack · schema drift with balanced auto-apply">
+          <DCArtboard id="ingestion-overview" label="Ingestion · monitoring overview" width={1440} height={1100}><IngestionOverview/></DCArtboard>
+          <DCArtboard id="pipelines"        label="Pipelines · list (Kafka + S3)" width={1440} height={900}><PipelinesList/></DCArtboard>
+          <DCArtboard id="new-kafka"        label="New Kafka pipeline · sample &amp; infer (step 3)" width={1440} height={1100}><NewKafkaPipeline/></DCArtboard>
+          <DCArtboard id="new-s3-preview"   label="New S3 pipeline · preview matched files (step 3)" width={1440} height={1100}><NewS3Pipeline/></DCArtboard>
+          <DCArtboard id="new-s3-upsert"    label="New S3 pipeline · upsert strategy (step 5)" width={1440} height={1200}><NewS3PipelineUpsert/></DCArtboard>
+          <DCArtboard id="pipeline-kafka"   label="Pipeline detail · Kafka (Overview tab)" width={1440} height={1200}><PipelineDetailKafka/></DCArtboard>
+          <DCArtboard id="drift"            label="Schema drift · review queue" width={1440} height={1300}><SchemaDrift/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="admin" title="★ Phase 1 priority · administration" subtitle="Env-controlled admin · ClickHouse credentials with rotation · role-based access · source registry">
+          <DCArtboard id="admin-overview"   label="Admin · overview (status, stack, recent activity)" width={1440} height={1100}><AdminOverview/></DCArtboard>
+          <DCArtboard id="admin-ch"         label="Admin · ClickHouse credentials" width={1440} height={1000}><ClickHouseCredentials/></DCArtboard>
+          <DCArtboard id="admin-ch-rotate"  label="Admin · ClickHouse · rotate password (modal)" width={1440} height={1000}><ClickHouseCredsRotating/></DCArtboard>
+          <DCArtboard id="admin-users"      label="Admin · users &amp; access (RBAC matrix)" width={1440} height={1300}><UsersAndAccess/></DCArtboard>
+          <DCArtboard id="admin-add-user"   label="Admin · add user (modal)" width={1440} height={1300}><UsersAndAccessAdding/></DCArtboard>
+          <DCArtboard id="admin-sources"    label="Admin · sources (Kafka brokers + S3 buckets)" width={1440} height={900}><Sources/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="p1-data" title="Phase 1 · data plane" subtitle="Tables · materialized views · the things data engineers stare at all day">
+          <DCArtboard id="tables-list" label="Tables · list" width={1440} height={900}><TablesList/></DCArtboard>
+          <DCArtboard id="mv-list"     label="Materialized views · list" width={1440} height={900}><MVList/></DCArtboard>
+          <DCArtboard id="mv-detail"   label="Materialized view · detail (Overview tab)" width={1440} height={1100}><MVDetail/></DCArtboard>
+          <DCArtboard id="new-mv"      label="New MV · wizard step 2 (Transform)" width={1440} height={900}><NewMVWizard/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="p1-workflow" title="Phase 1 · workflow engine" subtitle="The hero — YAML + DAG + live run logs. The thing that replaces five cron jobs and a Slack channel.">
+          <DCArtboard id="wf-empty"   label="Workflows · empty state (fresh install)" width={1440} height={900}><EmptyWorkflows/></DCArtboard>
+          <DCArtboard id="wf-list"    label="Workflows · list" width={1440} height={900}><WorkflowsList/></DCArtboard>
+          <DCArtboard id="wf-detail"  label="Workflow detail · Definition (YAML ⇄ DAG split)" width={1440} height={900}><WorkflowDetailDef/></DCArtboard>
+          <DCArtboard id="wf-run"     label="Workflow run · live logs" width={1440} height={1000}><RunDetail/></DCArtboard>
+          <DCArtboard id="wf-run-dark" label="Workflow run · dark mode (system preference)" width={1440} height={1000}><DarkRunDetail/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="p1-ops" title="Phase 1 · operations" subtitle="Optimizer · query introspection · audit log · command palette">
+          <DCArtboard id="optimizer"  label="Optimizer · findings list (one expanded)" width={1440} height={1000}><OptimizerPage/></DCArtboard>
+          <DCArtboard id="queries"    label="Queries · slow query list" width={1440} height={900}><QueriesPage/></DCArtboard>
+          <DCArtboard id="audit"      label="Audit log" width={1440} height={900}><AuditPage/></DCArtboard>
+          <DCArtboard id="cmdk"       label="Command palette (⌘K) over Workflows" width={1440} height={900}><CmdK/></DCArtboard>
+        </DCSection>
+
+        <DCSection id="lt-p34" title="Long-term · Phase 3 + 4 — lineage, alerts, scale" subtitle="Column-level lineage spanning MVs, workflows and Cube/BI · alert rules · multi-cluster operations">
+          <DCArtboard id="lineage"    label="Lineage · column-level graph" width={1440} height={1100}><Lineage/></DCArtboard>
+          <DCArtboard id="alerts"     label="Alerts &amp; rules" width={1440} height={900}><AlertingRules/></DCArtboard>
+          <DCArtboard id="multi"      label="Multi-cluster · overview" width={1440} height={1100}><MultiCluster/></DCArtboard>
+        </DCSection>
+      </DesignCanvas>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
