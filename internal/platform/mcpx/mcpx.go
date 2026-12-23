@@ -73,7 +73,12 @@ func (r *Registry) Handler(auth httpx.Authenticator) http.Handler {
 			add(s, p)
 		}
 		return s
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	}, &mcp.StreamableHTTPOptions{
+		Stateless: true, JSONResponse: true,
+		// It refuses a public Host on a loopback connection, which is what a TLS
+		// proxy on this machine sends. The token already stops DNS rebinding.
+		DisableLocalhostProtection: true,
+	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		p, err := auth.Authenticate(req)

@@ -12,7 +12,7 @@ A check is `ok`, `warn`, `crit` or `skip` (could not be judged, for example a mi
 
 - Start at 100; subtract 15 per `warn` and 40 per `crit`; floor 5.
 - `Fatal` means nothing else could be judged. Fatal and `crit` makes the score 0; providers use fatal `skip` when they could not look at all.
-- Status is the worst state. If nothing could be judged: `unknown`, score 0.
+- Status is the worst state. `unknown`, score 0, if nothing could be judged, or if there is no problem but more than half the checks, or a fatal one, were skipped.
 
 ## Issue lifecycle
 
@@ -26,7 +26,7 @@ A resolve is announced only if the opening was. Alerts are queued in the transac
 ## Traps
 
 - Omitting a check resolves its issue. When a check cannot run, report it as `skip`.
-- Call `Forget` in the transaction that deletes a subject. What a check in flight stores afterwards is swept a minute later.
+- Call `Forget` in the transaction that deletes a subject. It announces the end of open issues people were told about. What a check in flight stores afterwards is swept a minute later.
 - `Notify` runs inside that transaction, so it must only write.
 - `CheckNow` waits for a running check of the same subject, then checks again.
 - Limits: 45 s per check, 16 at once. A panic in a check becomes a `skip`.

@@ -90,7 +90,11 @@ func (s *Service) deliver(ctx context.Context) error {
 	rows, err := s.DB.Query(ctx, `
 		update deliveries d set attempts = attempts + 1, next_at = now() + interval '30 seconds' * power(2, attempts)
 		from channels c where c.id = d.channel_id
-			and d.id in (select id from deliveries where next_at <= now() order by id limit 20 for update skip locked)
+			and d.id in (
+				select id from deliveries w where next_at <= now()
+					-- In order per issue, or a late "opened" could follow its "resolved".
+					and not exists (select from deliveries e where e.channel_id = w.channel_id and e.issue->>'id' = w.issue->>'id' and e.id < w.id)
+				order by id limit 20 for update skip locked)
 		returning d.id::text, c.id::text, c.kind, c.url, c.enabled, d.attempts, d.issue`)
 	if err != nil {
 		return err

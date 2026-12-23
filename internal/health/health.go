@@ -76,10 +76,11 @@ type Health struct {
 
 // Score turns checks into a status and a 0-100 score. A warning costs 15 points
 // and a critical check 40, so one critical problem always ranks below two
-// warnings.
+// warnings. Without a problem, a subject is only healthy if at least half of its
+// checks could be judged.
 func Score(checks []Check) (status string, score int) {
 	status, score = "unknown", 100
-	judged := false
+	judged, skipped := 0, 0
 	for _, c := range checks {
 		switch c.State {
 		case Crit:
@@ -97,9 +98,13 @@ func Score(checks []Check) (status string, score int) {
 				status = "healthy"
 			}
 		}
-		judged = judged || c.State != Skip
+		if c.State != Skip {
+			judged++
+		} else if skipped++; c.Fatal {
+			skipped = len(checks)
+		}
 	}
-	if !judged {
+	if judged == 0 || status == "healthy" && skipped > judged {
 		return "unknown", 0
 	}
 	return status, max(score, 5)

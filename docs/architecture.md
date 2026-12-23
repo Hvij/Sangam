@@ -12,7 +12,7 @@ One Go binary (`cmd/sangam`) plus Postgres. `internal/app/app.go` builds every m
 | `User` | a signed-in person; API tokens are refused |
 | `Workspace` | `/workspaces/{ws}/…`, with a minimum role |
 
-`Workspace` authenticates, resolves the caller's role in `{ws}`, checks it, runs the handler and, on success, writes an audit entry. A non-GET route without an action name panics at start. The handler names what changed with `httpx.Target`. `Public` and `User` routes are not audited.
+`Workspace` authenticates, resolves the caller's role in `{ws}`, checks it, runs the handler and writes an [audit](modules/audit.md) entry. A non-GET route without an action name panics at start. The handler names what changed with `httpx.Target`. `Public` and `User` routes are not audited.
 
 Errors are `{"error": {"code", "message"}}`. Only `*httpx.Error` messages reach the caller; the rest are logged and hidden.
 

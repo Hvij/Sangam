@@ -61,13 +61,13 @@ func (s *Service) Discover(ctx context.Context, c *clusters.Conn) []health.Check
 		if _, err := tx.Exec(ctx, `
 			insert into pipelines (workspace_id, cluster_id, database, name, engine)
 			select $1, $2, d, n, e from unnest($3::text[], $4::text[], $5::text[]) x(d, n, e)
-			on conflict (cluster_id, database, name) do update set engine = excluded.engine where pipelines.engine <> excluded.engine`,
+			on conflict (cluster_id, database, name) do update set engine = excluded.engine, last_seen_at = now()`,
 			c.Cluster.WorkspaceID, c.Cluster.ID, databases, names, kinds); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `
-			delete from pipelines where cluster_id = $1 and (database, name) not in (select * from unnest($2::text[], $3::text[]))
-			returning id::text`, c.Cluster.ID, databases, names)
+		// Not at once: the table may be about to be created again, and a lost grant
+		// makes every table look gone.
+		rows, err := tx.Query(ctx, `delete from pipelines where cluster_id = $1 and last_seen_at < now() - interval '1 day' returning id::text`, c.Cluster.ID)
 		if err != nil {
 			return err
 		}
@@ -110,7 +110,7 @@ func (p PipelineProvider) Check(ctx context.Context, sub health.Subject) health.
 	if err := p.DB.QueryRow(ctx, `select cluster_id::text, database, name, engine from pipelines where id = $1`, sub.ID).Scan(&clusterID, &database, &name, &engine); err != nil {
 		return skipped(err)
 	}
-	c, err := p.Clusters.Conn(ctx, sub.WorkspaceID, clusterID)
+	c, err := p.Clusters.MonitorConn(ctx, sub.WorkspaceID, clusterID)
 	if err != nil {
 		return skipped(err)
 	}
@@ -123,7 +123,7 @@ func (p PipelineProvider) Check(ctx context.Context, sub health.Subject) health.
 		return skipped(err)
 	}
 	if len(v) == 0 {
-		return skipped(fmt.Errorf("the table no longer exists"))
+		return skipped(fmt.Errorf("the table is gone, or Sangam may no longer see it. It leaves this list after a day"))
 	}
 	attached := health.Check{Key: "view", Title: "Materialized view", State: health.OK, Detail: "Feeds " + strings.Join(v[0].Names, ", ")}
 	if len(v[0].Names) == 0 {

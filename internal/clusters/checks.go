@@ -29,7 +29,7 @@ func (s *Service) Subjects(ctx context.Context) ([]health.Subject, error) {
 // Check implements health.Provider.
 func (s *Service) Check(ctx context.Context, sub health.Subject) health.Report {
 	reach := health.Check{Key: "reachable", Title: "Connection"}
-	c, err := s.Conn(ctx, sub.WorkspaceID, sub.ID)
+	c, err := s.MonitorConn(ctx, sub.WorkspaceID, sub.ID)
 	var version string
 	if err == nil {
 		pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -37,6 +37,10 @@ func (s *Service) Check(ctx context.Context, sub health.Subject) health.Report {
 		err = Explain(c.QueryRow(pingCtx, `select version()`).Scan(&version))
 		cancel()
 		reach.Detail = fmt.Sprintf("Version %s, answered in %d ms", version, time.Since(start).Milliseconds())
+	}
+	if errors.Is(err, errBusy) { // says nothing about the cluster
+		reach.State, reach.Fatal, reach.Detail = health.Skip, true, "Not checked: "+err.Error()
+		return health.Report{Checks: []health.Check{reach}}
 	}
 	if err != nil {
 		reach.State, reach.Fatal, reach.Detail = health.Crit, true, err.Error()
@@ -235,11 +239,11 @@ var checks = []check{
 	{
 		key: "failed_queries", title: "Failed queries",
 		sql: func(c *Conn) string {
-			// Below 50 queries the percentage says little.
+			// Below 20 queries the percentage says little.
 			return `select concat(toString(countIf(type != 'QueryFinish')), ' of ', toString(count()), ' queries failed in the last 15 minutes') as what,
 					100 * countIf(type != 'QueryFinish') / count() as n
-				from ` + c.Sys("query_log") + ` where event_date >= yesterday() and event_time > now() - interval 15 minute and type != 'QueryStart' and is_initial_query
-				having count() >= 50`
+				from ` + c.Sys("query_log") + ` where event_date >= yesterday() and event_time > now() - interval 15 minute and type != 'QueryStart' and is_initial_query` + People + `
+				having count() >= 20`
 		},
 		judge: above(10, 50, "%s (%.0f%%)", "Under 10% in the last 15 minutes"),
 		hint:  "Open Queries and filter by failed to see the errors, grouped by query.",

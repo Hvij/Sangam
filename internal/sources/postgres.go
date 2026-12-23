@@ -51,7 +51,12 @@ func checkPostgres(ctx context.Context, cfg map[string]string) health.Report {
 
 	used := health.Check{Key: "connections", Title: "Connections", State: health.OK}
 	var n, most int
-	if err := conn.QueryRow(ctx, `select count(*)::int, current_setting('max_connections')::int from pg_stat_activity where backend_type = 'client backend'`).Scan(&n, &most); err != nil {
+	if err := conn.QueryRow(ctx, `
+		-- Without pg_monitor, the kind of other users' sessions is null. The total
+		-- per database is open to everyone, and close enough.
+		select (case when bool_and(backend_type is not null) then count(*) filter (where backend_type = 'client backend')
+			else (select sum(numbackends) from pg_stat_database) end)::int, current_setting('max_connections')::int
+		from pg_stat_activity`).Scan(&n, &most); err != nil {
 		used.State, used.Detail = health.Skip, "Not checked: "+err.Error()
 	} else {
 		used.Detail = fmt.Sprintf("%d of %d in use", n, most)
@@ -68,7 +73,8 @@ func checkPostgres(ctx context.Context, cfg map[string]string) health.Report {
 	var replica bool
 	var delay float64
 	if err := conn.QueryRow(ctx, `
-		select pg_is_in_recovery(), case when pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() then 0
+		-- Having replayed all it received means nothing if it no longer receives.
+		select pg_is_in_recovery(), case when pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() and exists (select from pg_stat_wal_receiver) then 0
 			else coalesce(extract(epoch from now() - pg_last_xact_replay_timestamp()), 0) end::float8`).Scan(&replica, &delay); err != nil {
 		r.Checks = append(r.Checks, health.Check{Key: "replica_delay", Title: "Replica delay", State: health.Skip, Detail: "Not checked: " + err.Error()})
 	} else if replica {
@@ -78,7 +84,7 @@ func checkPostgres(ctx context.Context, cfg map[string]string) health.Report {
 			if delay >= 600 {
 				c.State = health.Crit
 			}
-			c.Hint = "Data read from this replica is out of date. Look for long queries on it that block replay."
+			c.Hint = "Data read from this replica is out of date. Check that it is still connected to its primary, and look for long queries on it that block replay."
 		}
 		r.Checks = append(r.Checks, c)
 	}

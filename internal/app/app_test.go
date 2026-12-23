@@ -389,13 +389,18 @@ func TestSQLIsReadOnly(t *testing.T) {
 		Rows      [][]any
 		Truncated bool
 	}
-	c.want(200, "POST", sql, m{"sql": "select 18446744073709551615, [1, 2], null, toDateTime('2026-01-02 03:04:05', 'UTC'), nan, 'é';"}, &out)
-	if got := fmt.Sprint(out.Rows[0]); got != "[18446744073709551615 [1 2] <nil> 2026-01-02T03:04:05Z NaN é]" {
+	c.want(200, "POST", sql, m{"sql": "select 18446744073709551615, [1, 2], null, toDateTime('2026-01-02 03:04:05', 'UTC'), nan, 'é', [toNullable(3), null], toInt256('-5'), [toInt128(7)], map('k', [toUInt64(9)]), ('a', 1);"}, &out)
+	if got := fmt.Sprint(out.Rows[0]); got != "[18446744073709551615 [1, 2] <nil> 2026-01-02T03:04:05Z NaN é [3, NULL] -5 [7] {'k': [9]} ['a', 1]]" {
 		t.Errorf("values changed on the way: %s", got)
 	}
 	c.want(200, "POST", sql, m{"sql": "select number from numbers(100000)"}, &out)
 	if len(out.Rows) != 1000 || !out.Truncated {
 		t.Errorf("got %d rows, truncated %v", len(out.Rows), out.Truncated)
+	}
+	wide := "select " + strings.Repeat("repeat('x', 9000), ", 10) + "number from numbers(900)"
+	c.want(200, "POST", sql, m{"sql": wide}, &out)
+	if n := len(out.Rows); n < 200 || n > 250 || !out.Truncated {
+		t.Errorf("80 MB came back as %d rows, truncated %v", n, out.Truncated)
 	}
 	for _, bad := range []string{
 		"create table default.x (a Int8) engine = Memory",
@@ -420,6 +425,9 @@ func TestSQLIsReadOnly(t *testing.T) {
 	admin.want(403, "POST", access+"/users", m{"name": "sneaky"}, nil)
 	admin.want(403, "PUT", access+"/users/sangam", m{"roles": []string{}}, nil)
 	admin.want(403, "POST", access+"/users/sangam/password", nil, nil)
+	if raw := c.want(200, "GET", "/audit", nil, nil); !strings.Contains(raw, "drop table shop.sessions (failed)") {
+		t.Error("a failed attempt is missing from the audit log")
+	}
 	admin.want(403, "POST", access+"/roles", m{"name": "sneaky", "preset": "read", "databases": []string{"shop"}}, nil)
 }
 
@@ -546,6 +554,17 @@ func TestMCP(t *testing.T) {
 	if status, _ := c.browser().call("POST", "/api/../mcp", nil, nil); status == 200 {
 		t.Error("MCP answered without a token")
 	}
+	// A TLS proxy on the same machine connects over loopback with a public Host.
+	req, _ := http.NewRequest("POST", c.url+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Host = "sangam.example.com"
+	req.Header.Set("Authorization", "Bearer "+c.token("viewer", false).bearer)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 200 {
+		t.Errorf("behind a proxy MCP answered %v %v", res, err)
+	} else {
+		res.Body.Close()
+	}
 	tools := func(tok *client) (*mcp.ClientSession, map[string]bool) {
 		cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 		s, err := cl.Connect(t.Context(), &mcp.StreamableClientTransport{
@@ -607,7 +626,12 @@ func TestIssueLifecycleAndAlerts(t *testing.T) {
 	t.Parallel()
 	c := start(t).owner()
 	got := make(chan string, 10)
-	hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	var down atomic.Bool
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		got <- string(b)
 	}))
@@ -658,8 +682,27 @@ func TestIssueLifecycleAndAlerts(t *testing.T) {
 		t.Fatalf("after the fix it is %+v", h)
 	}
 	expect("issue.resolved")
+
+	// Alerts keep their order while the receiver is down, and removing a source
+	// ends its issues.
+	down.Store(true)
+	c.want(200, "PUT", "/sources/"+src.ID, m{"name": "k", "kind": "kafka", "config": config}, nil)
+	check()
+	check()
 	c.want(204, "DELETE", "/sources/"+src.ID, nil, nil)
 	c.want(404, "GET", "/health/"+src.ID, nil, nil)
+	time.Sleep(3 * time.Second) // one delivery round
+	down.Store(false)
+	select {
+	case b := <-got:
+		t.Fatalf("delivered out of order: %s", b)
+	case <-time.After(3 * time.Second):
+	}
+	if _, err := c.app.alerts.DB.Exec(t.Context(), `update deliveries set next_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	expect("issue.opened")
+	expect("issue.resolved")
 }
 
 func TestCrossSiteRequestsAreRefused(t *testing.T) {

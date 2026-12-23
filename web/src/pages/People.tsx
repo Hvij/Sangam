@@ -47,7 +47,7 @@ export function People() {
               </thead>
               <tbody>
                 {members.map((m) => {
-                  const editable = can('admin') && !m.pending && (m.role !== 'owner' || can('owner'))
+                  const allowed = can('admin') && (m.role !== 'owner' || can('owner'))
                   return (
                     <tr key={m.id}>
                       <td>
@@ -56,7 +56,7 @@ export function People() {
                         {m.name && <span className="block text-soft">{m.email}</span>}
                       </td>
                       <td>
-                        {editable ? (
+                        {allowed && !m.pending ? (
                           <select className="input w-32" aria-label={`Role of ${m.email}`} value={m.role} onChange={(e) => setRole.mutate({ id: m.id, role: e.target.value as Role })}>
                             {grantable.map(([r, label]) => (
                               <option key={r} value={r}>
@@ -71,7 +71,7 @@ export function People() {
                       <td>{m.pending ? `Invited, link expires ${ago(m.expires_at)}` : ago(m.last_login_at)}</td>
                       {can('admin') && (
                         <td>
-                          {(m.pending || editable) && (
+                          {allowed && (
                             <button className="btn btn-danger" onClick={() => setRemoving(m)}>
                               {m.pending ? 'Cancel invitation' : 'Remove'}
                             </button>

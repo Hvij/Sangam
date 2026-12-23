@@ -225,11 +225,13 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 		lag.Detail = "No consumer groups"
 		return []health.Check{lag}, nil
 	}
-	const most = 200
-	groups = groups[:min(len(groups), most)]
-	lags, err := adm.Lag(ctx, groups...)
-	if err != nil {
-		return unknown(err)
+	lags := kadm.DescribedGroupLags{}
+	for some := range slices.Chunk(groups, 200) {
+		found, err := adm.Lag(ctx, some...)
+		if err != nil {
+			return unknown(err)
+		}
+		maps.Copy(lags, found)
 	}
 	type row struct {
 		group, state string
@@ -250,8 +252,15 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 				continue
 			}
 			w.topics = append(w.topics, topic)
+			var missing error
 			for _, p := range partitions {
+				if p.Err != nil {
+					missing = p.Err // its lag is not known, which is not the same as none
+				}
 				w.lag += max(p.Lag, 0)
+			}
+			if missing != nil {
+				failed = append(failed, fmt.Sprintf("%s on %s (%v)", g.Group, topic, missing))
 			}
 		}
 		if len(w.topics) == 0 && len(wanted) == 0 {
@@ -270,7 +279,7 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].lag > rows[j].lag })
 	t := &health.Table{Title: "Consumer groups", Columns: []string{"Group", "State", "Members", "Lag", "Topics"}, Rows: [][]any{}}
-	for _, w := range rows {
+	for _, w := range rows[:min(len(rows), 200)] {
 		t.Rows = append(t.Rows, []any{w.group, w.state, w.members, w.lag, strings.Join(w.topics, ", ")})
 	}
 	lag.Detail = fmt.Sprintf("%d groups, all under %d messages", len(rows), limit)

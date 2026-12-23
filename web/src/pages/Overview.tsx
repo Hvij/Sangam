@@ -70,12 +70,12 @@ function Summary({ data }: { data: Overview }) {
   const bad = all.filter((i) => i.status === 'critical').length
   const warn = all.filter((i) => i.status === 'warning').length
   if (all.length === 0) return null
-  if (bad + warn === 0) return <>All {all.length} things Sangam watches are healthy.</>
+  const unknown = all.filter((i) => i.status === 'unknown').length
+  if (bad + warn + unknown === 0) return <>All {all.length} things Sangam watches are healthy.</>
+  const parts = [bad && `${bad} critical`, warn && `${warn} with warnings`, unknown && `${unknown} not known`].filter(Boolean)
   return (
     <>
-      {bad > 0 && `${bad} critical`}
-      {bad > 0 && warn > 0 && ' and '}
-      {warn > 0 && `${warn} with warnings`}, out of {all.length} watched.
+      {parts.join(', ')}, out of {all.length} watched.
     </>
   )
 }

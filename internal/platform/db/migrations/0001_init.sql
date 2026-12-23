@@ -112,6 +112,7 @@ create table pipelines (
     name text not null,
     engine text not null,
     created_at timestamptz not null default now(),
+    last_seen_at timestamptz not null default now(),
     unique (cluster_id, database, name)
 );
 

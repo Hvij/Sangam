@@ -129,7 +129,9 @@ func Target(r *http.Request, target string) {
 }
 
 // Workspace registers a route under /workspaces/{ws} that needs at least role.
-// Routes that change something must name an action; success is audited.
+// Routes that change something must name an action; the audit
+// log gets each success, and each failure of an attempt that named its target,
+// because part of it may have happened.
 func (rt *Router) Workspace(pattern string, role Role, action string, h Handler) {
 	method, path, _ := strings.Cut(pattern, " ")
 	if method != http.MethodGet && action == "" {
@@ -149,7 +151,10 @@ func (rt *Router) Workspace(pattern string, role Role, action string, h Handler)
 		var target string
 		ctx := context.WithValue(WithPrincipal(r.Context(), p), auditKey{}, &target)
 		out, err := h(w, r.WithContext(ctx))
-		if err == nil && action != "" {
+		if action != "" && (err == nil || target != "") {
+			if err != nil {
+				target += " (failed)"
+			}
 			rt.Audit.Record(context.WithoutCancel(ctx), p, action, target, ClientIP(r))
 		}
 		return out, err

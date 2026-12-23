@@ -314,8 +314,28 @@ func (e *Engine) store(ctx context.Context, s Subject, h Health) error {
 
 const issueColumns = `id::text, subject_id::text, subject_kind, subject_name, check_key, severity, title, detail, hint, opened_at, last_seen_at, resolved_at, coalesce(notified_severity, '')`
 
-// Forget removes a deleted subject's health, history and issues.
+// Forget removes a deleted subject's health, history and issues. People who were
+// told about an open issue are told that it is over.
 func (e *Engine) Forget(ctx context.Context, tx pgx.Tx, subjectIDs ...string) error {
+	type open struct {
+		WorkspaceID string
+		Issue
+	}
+	rows, err := tx.Query(ctx, `
+		update issues set resolved_at = now() where subject_id = any($1::uuid[]) and resolved_at is null and notified_severity is not null
+		returning workspace_id::text, `+issueColumns, subjectIDs)
+	if err != nil {
+		return err
+	}
+	told, err := pgx.CollectRows(rows, pgx.RowToStructByPos[open])
+	if err != nil {
+		return err
+	}
+	for _, i := range told {
+		if err := e.Notify(ctx, tx, i.WorkspaceID, i.Issue); err != nil {
+			return err
+		}
+	}
 	for _, table := range []string{"health_latest", "health_history", "issues"} {
 		if _, err := tx.Exec(ctx, `delete from `+table+` where subject_id = any($1::uuid[])`, subjectIDs); err != nil {
 			return fmt.Errorf("clearing %s: %w", table, err)

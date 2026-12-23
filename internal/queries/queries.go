@@ -5,8 +5,10 @@ package queries
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,13 +37,8 @@ type Running struct {
 	Query    string  `ch:"query" json:"query"`
 }
 
-// people hides Sangam's own monitoring, which nobody here can tune or stop. SQL
-// that a person or agent ran through Sangam stays: Run marks it.
-const (
-	sqlComment = "sangam-sql"
-	people     = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or log_comment = '` + sqlComment + `') `
-	peopleNow  = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or Settings['log_comment'] = '` + sqlComment + `') `
-)
+// peopleNow is clusters.People for system.processes.
+const peopleNow = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or Settings['log_comment'] = '` + clusters.SQLComment + `') `
 
 // Running lists queries in progress, longest first.
 func (s *Service) Running(ctx context.Context, c *clusters.Conn) ([]Running, error) {
@@ -92,7 +89,7 @@ func (s *Service) Patterns(ctx context.Context, c *clusters.Conn, hours int, sor
 			max(event_time) as last_seen, substring(argMaxIf(exception, event_time, exception != ''), 1, 1000) as last_error
 		from `+c.Sys("query_log")+` as l
 		where event_date >= toDate(now() - toIntervalHour(?)) and event_time > now() - toIntervalHour(?)
-			and type != 'QueryStart' and is_initial_query`+people+`
+			and type != 'QueryStart' and is_initial_query`+clusters.People+`
 		group by normalized_query_hash `+having+` order by `+order+` desc limit 100`, hours, hours)
 }
 
@@ -135,6 +132,8 @@ const (
 	sqlTimeout = 30 * time.Second
 	sqlMaxRows = 1000
 	sqlMaxCell = 10_000
+
+	sqlMaxBytes = 20_000_000 // for the whole answer
 )
 
 // Result is the outcome of a read-only statement.
@@ -163,11 +162,11 @@ func (s *Service) Run(ctx context.Context, c *clusters.Conn, sql string) (*Resul
 	defer cancel()
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
 		"readonly":             1,
-		"log_comment":          sqlComment,
+		"log_comment":          clusters.SQLComment,
 		"max_execution_time":   int(sqlTimeout.Seconds()),
-		"max_result_rows":      sqlMaxRows + 1,
-		"result_overflow_mode": "break",
-		"max_result_bytes":     20_000_000,
+		"limit":                sqlMaxRows + 1,
+		"max_result_bytes":     5 * sqlMaxBytes, // protects memory; an error, because a silently shorter result misleads
+		"result_overflow_mode": "throw",
 		"max_memory_usage":     4_000_000_000,
 	}))
 	start := time.Now()
@@ -181,8 +180,9 @@ func (s *Service) Run(ctx context.Context, c *clusters.Conn, sql string) (*Resul
 	for _, t := range types {
 		out.Columns = append(out.Columns, Column{t.Name(), t.DatabaseTypeName()})
 	}
+	size := 0
 	for rows.Next() {
-		if len(out.Rows) == sqlMaxRows {
+		if len(out.Rows) == sqlMaxRows || size > sqlMaxBytes {
 			out.Truncated = true
 			break
 		}
@@ -195,6 +195,9 @@ func (s *Service) Run(ctx context.Context, c *clusters.Conn, sql string) (*Resul
 		}
 		for i := range cells {
 			cells[i] = present(reflect.ValueOf(cells[i]).Elem())
+			if text, ok := cells[i].(string); ok {
+				size += len(text)
+			}
 		}
 		out.Rows = append(out.Rows, cells)
 	}
@@ -212,9 +215,14 @@ func present(v reflect.Value) any {
 		if v.IsNil() {
 			return nil
 		}
+		if n, ok := v.Interface().(*big.Int); ok {
+			return n.String()
+		}
 		v = v.Elem()
 	}
 	switch x := v.Interface().(type) {
+	case big.Int:
+		return x.String()
 	case time.Time:
 		return x.Format(time.RFC3339Nano)
 	case fmt.Stringer:
@@ -235,13 +243,49 @@ func present(v reflect.Value) any {
 		}
 	case reflect.Bool, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint:
 	default: // arrays, maps, tuples
-		s := fmt.Sprintf("%v", v.Interface())
+		s := literal(v)
 		if len(s) > sqlMaxCell {
 			s = strings.ToValidUTF8(s[:sqlMaxCell], "") + "…"
 		}
 		return s
 	}
 	return v.Interface()
+}
+
+// literal writes a value the way ClickHouse does inside arrays, maps and tuples.
+func literal(v reflect.Value) string {
+	for (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && !v.IsNil() && v.Type() != reflect.TypeFor[*big.Int]() {
+		v = v.Elem()
+	}
+	var parts []string
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		if _, ok := v.Interface().(fmt.Stringer); ok {
+			break // an IP address or UUID
+		}
+		for i := range v.Len() {
+			parts = append(parts, literal(v.Index(i)))
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			parts = append(parts, literal(it.Key())+": "+literal(it.Value()))
+		}
+		sort.Strings(parts)
+		return "{" + strings.Join(parts, ", ") + "}"
+	case reflect.String:
+		return clusters.Quote(v.String())
+	case reflect.Struct:
+		if v.Type() != reflect.TypeFor[time.Time]() && v.Type() != reflect.TypeFor[big.Int]() {
+			if _, ok := v.Interface().(fmt.Stringer); !ok {
+				return fmt.Sprintf("%v", v.Interface())
+			}
+		}
+	}
+	if x := present(v); x != nil {
+		return fmt.Sprint(x)
+	}
+	return "NULL"
 }
 
 // Routes registers the module's endpoints.

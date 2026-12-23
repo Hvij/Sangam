@@ -63,7 +63,7 @@ type Service struct {
 
 	extra []CheckFunc
 	mu    sync.Mutex
-	pools map[string]*Conn
+	pools map[string]*Conn // by cluster ID, with a prefix for monitoring
 }
 
 // AddCheck registers an extra check. Call it before the engine runs.
@@ -83,6 +83,14 @@ func (c *Conn) Sys(table string) string {
 	}
 	return fmt.Sprintf("clusterAllReplicas(%s, system.%s)", Quote(c.Cluster.ClusterName), table)
 }
+
+// People is a condition on system.query_log that leaves out Sangam's own
+// monitoring, which nobody here can tune or stop. SQL that a person or agent ran
+// through Sangam stays: it carries SQLComment.
+const (
+	SQLComment = "sangam-sql"
+	People     = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or log_comment = '` + SQLComment + `') `
+)
 
 // OnCluster returns the clause that makes DDL reach every server.
 func (c *Conn) OnCluster() string {
@@ -112,6 +120,8 @@ func Select[T any](ctx context.Context, c *Conn, sql string, args ...any) ([]T, 
 	return out, nil
 }
 
+var errBusy = httpx.Errorf(http.StatusServiceUnavailable, "Sangam is already running as many queries on this cluster as it may. Try again shortly.")
+
 // Explain turns a ClickHouse or network error into one that is worth showing.
 func Explain(err error) error {
 	var ex *clickhouse.Exception
@@ -129,6 +139,8 @@ func Explain(err error) error {
 			msg = "ClickHouse rejected the username or password."
 		}
 		return httpx.Errorf(http.StatusUnprocessableEntity, "%s (code %d)", strings.TrimSuffix(msg, "."), ex.Code)
+	case errors.Is(err, clickhouse.ErrAcquireConnTimeout):
+		return errBusy
 	case errors.Is(err, context.Canceled):
 		return err
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
@@ -186,18 +198,30 @@ func (s *Service) List(ctx context.Context, workspaceID string) ([]Cluster, erro
 
 // Conn returns the pooled connection for a cluster in a workspace.
 func (s *Service) Conn(ctx context.Context, workspaceID, id string) (*Conn, error) {
+	return s.pooled(ctx, workspaceID, id, id)
+}
+
+const monitoring = "monitoring:"
+
+// MonitorConn is Conn for health checks. They have a pool of their own, so that
+// people running slow queries cannot make a cluster look down.
+func (s *Service) MonitorConn(ctx context.Context, workspaceID, id string) (*Conn, error) {
+	return s.pooled(ctx, workspaceID, id, monitoring+id)
+}
+
+func (s *Service) pooled(ctx context.Context, workspaceID, id, key string) (*Conn, error) {
 	c, err := s.Get(ctx, workspaceID, id)
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old := s.pools[id]; old != nil {
+	if old := s.pools[key]; old != nil {
 		if old.Cluster.UpdatedAt.Equal(c.UpdatedAt) {
 			return old, nil
 		}
 		old.Close()
-		delete(s.pools, id)
+		delete(s.pools, key)
 	}
 	password, err := s.Box.Open(c.sealed)
 	if err != nil {
@@ -210,7 +234,7 @@ func (s *Service) Conn(ctx context.Context, workspaceID, id string) (*Conn, erro
 	if s.pools == nil {
 		s.pools = map[string]*Conn{}
 	}
-	s.pools[id] = conn
+	s.pools[key] = conn
 	return conn, nil
 }
 
@@ -269,12 +293,12 @@ func (s *Service) resolve(ctx context.Context, workspaceID, id string, in *input
 	if err != nil {
 		return c, "", err
 	}
+	password, err := s.Box.Open(old.sealed)
 	// Sending a stored password to a new address would leak it to whoever
 	// controls that address.
-	if old.Host != c.Host || old.Port != c.Port || old.TLS != c.TLS || old.TLSSkipVerify != c.TLSSkipVerify || old.Protocol != c.Protocol {
+	if moved := old.Host != c.Host || old.Port != c.Port || old.TLS != c.TLS || old.TLSSkipVerify != c.TLSSkipVerify || old.Protocol != c.Protocol; moved && (err != nil || len(password) > 0) {
 		return c, "", httpx.Errorf(http.StatusBadRequest, "Enter the password again: the connection address changed.")
 	}
-	password, err := s.Box.Open(old.sealed)
 	return c, string(password), err
 }
 
@@ -355,9 +379,11 @@ func (s *Service) remove(ctx context.Context, workspaceID, id string) (name stri
 	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.pools[id]; c != nil && err == nil {
-		c.Close()
-		delete(s.pools, id)
+	for _, key := range []string{id, monitoring + id} {
+		if c := s.pools[key]; c != nil && err == nil {
+			c.Close()
+			delete(s.pools, key)
+		}
 	}
 	return name, err
 }
