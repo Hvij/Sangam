@@ -207,6 +207,9 @@ func checkKafkaTable(ctx context.Context, c *clusters.Conn, database, name strin
 			fail.State = health.Crit
 			fail.Hint = "The pipeline is stuck: it reads the same messages, fails and never commits. Fix the column type or format, or set kafka_skip_broken_messages to step over bad messages."
 		}
+	} else if poll.State == health.Crit {
+		// A consumer that does not run cannot fail, which is no proof of health.
+		fail.State, fail.Detail = health.Skip, "Not known while the consumer is not running"
 	}
 	r.Checks = append(r.Checks, poll, fail)
 }
