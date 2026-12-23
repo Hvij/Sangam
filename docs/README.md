@@ -16,3 +16,4 @@
 - [modules/alerts.md](modules/alerts.md): Slack and webhook delivery.
 - [modules/overview.md](modules/overview.md): workspace summary.
 - [modules/mcp.md](modules/mcp.md): the MCP server.
+- [modules/ui.md](modules/ui.md): the web UI.

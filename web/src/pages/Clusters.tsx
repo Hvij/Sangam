@@ -248,7 +248,10 @@ GRANT SELECT ON my_database.* TO sangam;
 -- Optional: let editors stop queries
 GRANT KILL QUERY ON *.* TO sangam;
 -- Optional: see and manage database users and roles
-GRANT SHOW ACCESS, CREATE USER, ALTER USER, DROP USER, CREATE ROLE, DROP ROLE, ROLE ADMIN ON *.* TO sangam;`
+GRANT SHOW ACCESS, CREATE USER, ALTER USER, DROP USER, CREATE ROLE, DROP ROLE, ROLE ADMIN ON *.* TO sangam;
+-- Optional: create roles from presets (repeat per database)
+GRANT SELECT, INSERT, ALTER, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY, DROP TABLE, DROP VIEW,
+  DROP DICTIONARY, TRUNCATE, OPTIMIZE ON my_database.* TO sangam WITH GRANT OPTION;`
 
 function ClusterDialog({ cluster, onClose }: { cluster?: Cluster; onClose: () => void }) {
   const { ws } = useSession()

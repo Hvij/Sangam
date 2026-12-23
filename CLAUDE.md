@@ -43,7 +43,8 @@ companies, tables or people from anyone's real deployment.
 | Task | Command |
 |---|---|
 | Start the throwaway stack | `make dev-up` (remove it with `make dev-down`) |
-| Run the server | `make run`, then open http://localhost:8088 |
+| Build the UI and binary | `make build` |
+| Run the server | `make run` (serves the last built UI), then open http://localhost:8088 |
 | Run the UI with hot reload | `make web` |
 | All checks before a PR | `make check` |
 

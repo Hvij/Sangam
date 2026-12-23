@@ -412,6 +412,15 @@ func TestSQLIsReadOnly(t *testing.T) {
 	}
 	c.token("editor", false).want(403, "POST", sql, m{"sql": "select 1"}, nil)
 	c.token("editor", true).want(200, "POST", sql, m{"sql": "select 1"}, nil)
+
+	// Nor may a token without SQL get it by making itself a database login.
+	access := strings.TrimSuffix(sql, "/sql") + "/access"
+	admin := c.token("admin", false)
+	admin.want(200, "GET", access, nil, nil)
+	admin.want(403, "POST", access+"/users", m{"name": "sneaky"}, nil)
+	admin.want(403, "PUT", access+"/users/sangam", m{"roles": []string{}}, nil)
+	admin.want(403, "POST", access+"/users/sangam/password", nil, nil)
+	admin.want(403, "POST", access+"/roles", m{"name": "sneaky", "preset": "read", "databases": []string{"shop"}}, nil)
 }
 
 func TestReadEndpoints(t *testing.T) {
@@ -630,8 +639,6 @@ func TestIssueLifecycleAndAlerts(t *testing.T) {
 		Score  int
 	}) {
 		t.Helper()
-		// Saving starts a check in the background, which this one may meet.
-		time.Sleep(300 * time.Millisecond)
 		c.want(200, "POST", "/health/"+src.ID+"/check", nil, &h)
 		return h
 	}

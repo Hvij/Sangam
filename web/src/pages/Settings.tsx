@@ -347,10 +347,10 @@ function TokenDialog({ onClose }: { onClose: () => void }) {
           <select className="input" value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="viewer">Viewer: health, issues, queries, tables</option>
             <option value="editor">Editor: also sources, stopping queries</option>
-            <option value="admin">Admin: also clusters, people, database users, audit log</option>
+            <option value="admin">Admin: also clusters, database users, audit log</option>
           </select>
         </Field>
-        <CheckField label="Allow read-only SQL" name="sql" disabled={role === 'viewer'} help={role === 'viewer' ? 'Needs the editor or admin role.' : 'The holder can read any data that the cluster’s ClickHouse user can read.'} />
+        <CheckField label="Allow read-only SQL" name="sql" disabled={role === 'viewer'} help={role === 'viewer' ? 'Needs the editor or admin role.' : 'The holder can read any data that the cluster’s ClickHouse user can read. An admin token can then also create database users.'} />
         <Field label="Expires">
           <select className="input" name="days" defaultValue="90">
             <option value="30">In 30 days</option>

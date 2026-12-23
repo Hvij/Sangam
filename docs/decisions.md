@@ -45,3 +45,13 @@ Append only.
 - Choice: MCP tokens carry a role and are workspace scoped. SQL execution through MCP is a separate opt-in on the token.
 - Reason: agents act without a human in the loop, so access must be bounded.
 - Rejected: SQL execution enabled for every token.
+
+### 9. Alerts go through an outbox
+- Choice: a `deliveries` row per channel, written in the issue's transaction; any instance sends it, with retries.
+- Reason: a restart or a failing receiver must not lose an alert.
+- Rejected: sending from memory after commit; a job queue dependency.
+
+### 10. API tokens cannot manage people or tokens
+- Choice: only a signed-in person can invite, change or remove members, and create or delete tokens.
+- Reason: a token could otherwise grant itself more (SQL, a session) and outlive its own deletion.
+- Rejected: per-token limits on what it may grant.

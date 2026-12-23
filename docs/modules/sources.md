@@ -11,7 +11,7 @@ Watches what feeds ClickHouse. Two sorts:
 
 ## Gotchas
 
-- A kind describes its own form (`Type.Fields`). `Address` fields guard stored secrets ([architecture](../architecture.md#secrets)); the check runs in field order, so put them before the secret fields.
+- A kind describes its own form (`Type.Fields`). `Address` fields guard stored secrets ([architecture](../architecture.md#secrets)). `Default` is applied by the server.
 - A source may be saved while it is down.
 - Without a materialized view a queue table is not consuming; that is reported as `ok`, since it may be write-only.
 - Kafka and S3Queue/AzureQueue pipelines get consumption checks; other engines only the view check.

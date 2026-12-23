@@ -205,6 +205,9 @@ func (s *Service) Routes(r *httpx.Router) {
 		return s.List(r.Context(), c)
 	})
 	r.Workspace("POST /clusters/{cluster}/access/users", httpx.Admin, "database_user.create", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if err := mayGrant(r); err != nil {
+			return nil, err
+		}
 		var in struct {
 			Name  string
 			Roles []string
@@ -225,6 +228,9 @@ func (s *Service) Routes(r *httpx.Router) {
 		return map[string]string{"password": password}, err
 	})
 	r.Workspace("PUT /clusters/{cluster}/access/users/{name}", httpx.Admin, "database_user.roles", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if err := mayGrant(r); err != nil {
+			return nil, err
+		}
 		var in struct{ Roles []string }
 		if err := httpx.Decode(w, r, &in); err != nil {
 			return nil, err
@@ -237,6 +243,9 @@ func (s *Service) Routes(r *httpx.Router) {
 		return nil, s.SetRoles(r.Context(), c, r.PathValue("name"), in.Roles)
 	})
 	r.Workspace("POST /clusters/{cluster}/access/users/{name}/password", httpx.Admin, "database_user.password", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if err := mayGrant(r); err != nil {
+			return nil, err
+		}
 		c, err := s.Clusters.FromRequest(r)
 		if err != nil {
 			return nil, err
@@ -260,6 +269,9 @@ func (s *Service) Routes(r *httpx.Router) {
 		return nil, exec(r.Context(), c, `drop user `+clusters.Ident(r.PathValue("name"))+c.OnCluster())
 	})
 	r.Workspace("POST /clusters/{cluster}/access/roles", httpx.Admin, "database_role.create", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if err := mayGrant(r); err != nil {
+			return nil, err
+		}
 		var in struct {
 			Name, Preset string
 			Databases    []string
@@ -278,6 +290,15 @@ func (s *Service) Routes(r *httpx.Router) {
 		httpx.Target(r, fmt.Sprintf("%s: %s (%s on %s)", c.Cluster.Name, name, in.Preset, strings.Join(in.Databases, ", ")))
 		return nil, s.CreateRole(r.Context(), c, name, in.Preset, in.Databases)
 	})
+}
+
+// mayGrant refuses API tokens without SQL. A database login they create would let
+// them query ClickHouse directly.
+func mayGrant(r *http.Request) error {
+	if !httpx.Caller(r.Context()).AllowSQL {
+		return httpx.Errorf(http.StatusForbidden, "This API token may not run SQL, so it cannot give out database access either.")
+	}
+	return nil
 }
 
 // Tools registers the module's MCP tools.

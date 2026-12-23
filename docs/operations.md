@@ -1,10 +1,10 @@
 # Operations
 
-No container image or production compose file yet.
-
 ## Install
 
-Needs Postgres 18 or newer. `make build` produces `bin/sangam`.
+With Docker: `docker compose up -d --build` runs Sangam and Postgres 18 on `127.0.0.1:8088`. For a ClickHouse on the same machine use host `host.docker.internal`.
+
+Without: you need Postgres 18 or newer. `make build` produces `bin/sangam`.
 
     sangam -addr :8088 -db <postgres-url> -data <directory>
 
@@ -14,11 +14,28 @@ Put a TLS proxy in front. It must keep the `Host` header (cross-site protection 
 
 `/healthz` answers 503 when Postgres is unreachable.
 
+**Hosting for people you do not trust:** editors and admins choose addresses the server connects to (sources, clusters, webhooks), including internal ones. Block what they must not reach at the network.
+
 ## Backup and upgrade
 
-Back up Postgres and `<data>/master.key` **together**. Without the key, stored credentials cannot be read; a missing key is silently replaced by a new one. Several instances on one database need the same key.
+Back up Postgres and `master.key` **together**. Without the key, stored credentials cannot be read; a missing key is silently replaced by a new one. Several instances on one database need the same key.
 
-To upgrade, back up, replace the binary, restart. Migrations run at start; there are no down migrations.
+With compose they live in the `postgres` and `data` volumes:
+
+    docker compose exec -T postgres pg_dump -U sangam sangam > sangam.sql
+    docker compose cp sangam:/data/master.key ./master.key
+
+To upgrade, back up, then replace the binary and restart (compose: `git pull`, then `docker compose up -d --build`). Migrations run at start; there are no down migrations.
+
+## Lost password
+
+On the server, with the same `-db` and `-data` as the running instance:
+
+    sangam -db <postgres-url> -data <directory> reset-password <email>
+
+With compose:
+
+    docker compose exec sangam /sangam -data /data -db postgres://sangam:sangam@postgres:5432/sangam reset-password <email>
 
 ## ClickHouse grants
 

@@ -37,11 +37,12 @@ Only token hashes are stored. CSRF is stopped by `http.CrossOriginProtection` (n
 - `master.key` (32 bytes) is created in the `-data` directory on first start. AES-256-GCM (`platform/secret`).
 - Cluster passwords, source credentials and alert URLs are stored sealed and never returned by the API.
 - An edit that omits a secret keeps the stored one. If the connection address changed, the secret must be typed again, so it is not sent to a new host.
+- An API token cannot manage people or tokens.
 - Passwords are argon2id. Error text from other systems goes through `health.Redact`.
 
 ## Monitoring
 
-One instance leads: it holds a Postgres advisory lock and runs due checks every 5 s tick. Another takes over if it dies. Manual checks run on whichever instance receives the request. See [modules/health.md](modules/health.md).
+One instance leads: it holds a Postgres advisory lock and runs due checks every 5 s tick. Another takes over if it dies. Manual checks run on whichever instance receives the request. Alerts are sent by any instance from an outbox. See [health](modules/health.md) and [alerts](modules/alerts.md).
 
 ## State database vs live reads
 

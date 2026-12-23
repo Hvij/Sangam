@@ -2,7 +2,7 @@
 
 Commands are in the `Makefile` (`make help`). Needs Go (version in `go.mod`), Docker and Node.
 
-`make dev-up`, then `make run`. All ports bind to localhost:
+`make dev-up`, then `make build run`; `make run` alone serves whatever UI was last built. For hot reload run `make run` and `make web`, and open :5173. All ports bind to localhost:
 
 | Service | Port |
 |---|---|
@@ -16,7 +16,7 @@ Credentials are in `dev/compose.yaml` and `dev/s3.json`. From inside the stack (
 
 ## Tests
 
-`make test` needs the dev stack. `internal/app/app_test.go` drives the real HTTP API, one Postgres database per test. `TEST_POSTGRES` and `TEST_CLICKHOUSE_HOST` override the targets.
+`make check` is what CI runs (`.github/workflows/ci.yml`, which also builds and starts the image). `make test` needs the dev stack. `internal/app/app_test.go` drives the real HTTP API, one Postgres database per test. `TEST_POSTGRES` and `TEST_CLICKHOUSE_HOST` override the targets.
 
 ## Add a module
 
@@ -27,7 +27,7 @@ Credentials are in `dev/compose.yaml` and `dev/s3.json`. From inside the stack (
 
 ## Add a source kind
 
-A `Type` in its own file in `internal/sources`, appended to `Types`. No UI or schema change. `Check` returns stable keys, uses `unreachable` when nothing works, reports `skip` rather than omitting a check ([traps](modules/health.md#traps)), and lists `Address` fields before secrets.
+A `Type` in its own file in `internal/sources`, appended to `Types`. No UI or schema change. `Check` returns stable keys, uses `unreachable` when nothing works, reports `skip` rather than omitting a check ([traps](modules/health.md#traps)), and marks `Address` and `Secret` fields.
 
 ## Add a cluster check
 

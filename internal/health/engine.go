@@ -53,7 +53,7 @@ type Engine struct {
 	Notify func(ctx context.Context, tx pgx.Tx, workspaceID string, i Issue) error
 
 	providers map[string]Provider
-	busy      sync.Map // subject IDs being checked now
+	busy      sync.Map // subject ID to a channel that closes when its check ends
 }
 
 // Register adds a provider. Call it before Run.
@@ -147,7 +147,7 @@ func (e *Engine) startDue(ctx context.Context, slots chan struct{}) error {
 			due[id] = true
 		}
 		for _, s := range subjects {
-			if !due[s.ID] {
+			if _, busy := e.busy.Load(s.ID); busy || !due[s.ID] {
 				continue
 			}
 			select {
@@ -177,13 +177,25 @@ func (e *Engine) forgetOrphans(ctx context.Context, kind string, ids []string) e
 	return nil
 }
 
-// CheckNow checks one subject and stores the result. It does nothing if a check
-// of the same subject is already running.
+// CheckNow checks one subject and stores the result. If a check of it is already
+// running, it waits and then checks again: that one may have read old settings.
 func (e *Engine) CheckNow(ctx context.Context, s Subject) (*Health, error) {
-	if _, running := e.busy.LoadOrStore(s.ID, true); running {
-		return e.Get(ctx, s.WorkspaceID, s.ID)
+	done := make(chan struct{})
+	for {
+		other, busy := e.busy.LoadOrStore(s.ID, done)
+		if !busy {
+			break
+		}
+		select {
+		case <-other.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	defer e.busy.Delete(s.ID)
+	defer func() {
+		e.busy.Delete(s.ID)
+		close(done)
+	}()
 
 	h := Health{SubjectID: s.ID, SubjectKind: s.Kind, At: time.Now()}
 	r := e.check(ctx, s)
