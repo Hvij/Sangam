@@ -5,9 +5,9 @@ name: sangam-dev
 services:
   postgres:
     image: postgres:18-alpine
-    environment: { POSTGRES_USER: sangam, POSTGRES_PASSWORD: sangam, POSTGRES_DB: sangam }
+    environment: { POSTGRES_USER: sangam, POSTGRES_PASSWORD: sangam, POSTGRES_DB: sangam_dev }
     ports: ["127.0.0.1:25432:5432"]
-    healthcheck: { test: pg_isready -U sangam, interval: 2s, retries: 30 }
+    healthcheck: { test: pg_isready -U sangam -d sangam_dev, interval: 2s, retries: 30 }
 
   clickhouse:
     image: clickhouse/clickhouse-server:26.11
