@@ -2,11 +2,13 @@ package identity
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Hvij/Sangam/internal/platform/httpx"
 	"github.com/Hvij/Sangam/internal/platform/secret"
@@ -95,8 +97,8 @@ func (s *Service) signIn(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	key := httpx.ClientIP(r) + "|" + email
-	if s.login.blocked(key) {
-		return nil, httpx.Errorf(http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes, then try again.")
+	if err := s.login.take(key); err != nil {
+		return nil, err
 	}
 	var userID string
 	hash := decoyHash
@@ -105,9 +107,9 @@ func (s *Service) signIn(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if !verifyPassword(in.Password, hash) || userID == "" {
-		s.login.failed(key)
 		return nil, httpx.Errorf(http.StatusUnauthorized, "Email or password is wrong.")
 	}
+	s.login.clear(key)
 	return nil, pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
 		return s.startSession(r.Context(), tx, w, r, userID)
 	})
@@ -143,17 +145,17 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	ctx, p := r.Context(), httpx.Caller(r.Context())
-	if s.login.blocked("password|" + p.UserID) {
-		return nil, httpx.Errorf(http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes, then try again.")
+	if err := s.login.take("password|" + p.UserID); err != nil {
+		return nil, err
 	}
 	var hash string
 	if err := s.DB.QueryRow(ctx, `select password_hash from users where id = $1`, p.UserID).Scan(&hash); err != nil {
 		return nil, err
 	}
 	if !verifyPassword(in.Current, hash) {
-		s.login.failed("password|" + p.UserID)
 		return nil, httpx.Errorf(http.StatusBadRequest, "Your current password is wrong.")
 	}
+	s.login.clear("password|" + p.UserID)
 	return nil, pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `update users set password_hash = $2 where id = $1`, p.UserID, hashPassword(in.New)); err != nil {
 			return err
@@ -198,9 +200,9 @@ func (s *Service) acceptInvite(w http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	ctx := r.Context()
-	return nil, pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		inv, err := s.findInvite(r, tx, r.PathValue("token"))
-		if err != nil {
+	var inv invite
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) (err error) {
+		if inv, err = s.findInvite(r, tx, r.PathValue("token")); err != nil {
 			return err
 		}
 		var userID string
@@ -215,17 +217,17 @@ func (s *Service) acceptInvite(w http.ResponseWriter, r *http.Request) (any, err
 		} else {
 			userID = *inv.userID
 			key := httpx.ClientIP(r) + "|" + strings.ToLower(inv.email)
-			if s.login.blocked(key) {
-				return httpx.Errorf(http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes, then try again.")
+			if err := s.login.take(key); err != nil {
+				return err
 			}
 			var hash string
 			if err := tx.QueryRow(ctx, `select password_hash from users where id = $1`, userID).Scan(&hash); err != nil {
 				return err
 			}
 			if !verifyPassword(in.Password, hash) {
-				s.login.failed(key)
 				return httpx.Errorf(http.StatusUnauthorized, "You already have an account. Enter its password to join.")
 			}
+			s.login.clear(key)
 		}
 		if _, err := tx.Exec(ctx, `insert into members (workspace_id, user_id, role) values ($1, $2, $3) on conflict do nothing`, inv.workspaceID, userID, inv.role); err != nil {
 			return err
@@ -234,5 +236,29 @@ func (s *Service) acceptInvite(w http.ResponseWriter, r *http.Request) (any, err
 			return err
 		}
 		return s.startSession(ctx, tx, w, r, userID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Audit.Record(ctx, httpx.Principal{WorkspaceID: inv.workspaceID, Name: inv.email, Via: "session"}, "member.join", string(inv.role), httpx.ClientIP(r))
+	return nil, nil
+}
+
+// ResetPassword gives an account a new random password and signs it out
+// everywhere. It is for whoever runs the server: the only way back in for an
+// owner who forgot theirs.
+func ResetPassword(ctx context.Context, db *pgxpool.Pool, email string) (string, error) {
+	password, _ := secret.Token("")
+	return password, pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `update users set password_hash = $2 where lower(email) = lower($1) returning id::text`, email, hashPassword(password)).Scan(&id)
+		if err == pgx.ErrNoRows {
+			return fmt.Errorf("no account uses %s", email)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `delete from sessions where user_id = $1`, id)
+		return err
 	})
 }

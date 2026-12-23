@@ -8,11 +8,13 @@
 package sources
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,14 +136,16 @@ func (s *Service) resolve(ctx context.Context, workspaceID, id string, in input)
 		}
 		old = cfg
 	}
-	moved := false
+	value := func(cfg map[string]string, f Field) string {
+		return cmp.Or(strings.TrimSpace(cfg[f.Key]), f.Default)
+	}
+	moved := old != nil && slices.ContainsFunc(t.Fields, func(f Field) bool {
+		return f.Address && value(old, f) != value(in.Config, f)
+	})
 	cfg := map[string]string{}
 	for _, f := range t.Fields {
-		v, sent := in.Config[f.Key]
-		v = strings.TrimSpace(v)
-		if f.Address && old != nil && old[f.Key] != v {
-			moved = true
-		}
+		_, sent := in.Config[f.Key]
+		v := value(in.Config, f)
 		if f.Secret && !sent {
 			v = old[f.Key]
 			if v != "" && moved {
@@ -280,7 +284,7 @@ func (s *Service) Check(ctx context.Context, sub health.Subject) health.Report {
 // unreachable is the report for a source that cannot be used at all.
 func unreachable(err error, hint string) health.Report {
 	return health.Report{Checks: []health.Check{{
-		Key: "reachable", Title: "Source answers", State: health.Crit, Fatal: true, Detail: err.Error(), Hint: hint,
+		Key: "reachable", Title: "Connection", State: health.Crit, Fatal: true, Detail: err.Error(), Hint: hint,
 	}}}
 }
 

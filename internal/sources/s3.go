@@ -90,7 +90,7 @@ func checkS3(ctx context.Context, cfg map[string]string) health.Report {
 	r.Checks = append(r.Checks, files)
 	if limit := time.Duration(number(cfg["max_age"], 0)) * time.Hour; limit > 0 && count > 0 {
 		age := time.Since(newest.LastModified)
-		c := health.Check{Key: "freshness", Title: "New files arrive", State: health.OK, Detail: "Newest file arrived " + ago(age)}
+		c := health.Check{Key: "freshness", Title: "File freshness", State: health.OK, Detail: "Newest file arrived " + ago(age)}
 		switch {
 		case capped && age > limit:
 			c.State, c.Detail = health.Skip, fmt.Sprintf("Not checked: over %d files. Use a narrower prefix.", scanLimit)

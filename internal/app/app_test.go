@@ -11,12 +11,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Hvij/Sangam/internal/identity"
 	"github.com/Hvij/Sangam/internal/platform/db"
 	"github.com/Hvij/Sangam/internal/platform/secret"
 )
@@ -65,7 +68,12 @@ func start(t *testing.T) *server {
 	}
 	a := New(pool, box, "test")
 	srv := httptest.NewServer(a.Handler)
+	alertCtx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); a.alerts.Run(alertCtx) }()
 	t.Cleanup(func() {
+		stop()
+		<-stopped
 		srv.Close()
 		a.clusters.Close()
 		pool.Close()
@@ -231,6 +239,76 @@ func TestRolesAndOwnerProtection(t *testing.T) {
 	}
 }
 
+func TestAccessEndsWithItsGiver(t *testing.T) {
+	t.Parallel()
+	owner := start(t).owner()
+	admin := owner.invite("a@example.com", "admin")
+	token := admin.token("admin", false)
+	token.want(200, "GET", "/tokens", nil, nil)
+
+	// A token cannot hand out more than it has, or anything that outlives it.
+	token.want(403, "POST", "/members", m{"email": "x@example.com", "role": "admin"}, nil)
+	token.want(403, "POST", "/tokens", m{"name": "x", "role": "viewer"}, nil)
+
+	// An admin cannot touch an invitation to become owner.
+	owner.want(200, "POST", "/members", m{"email": "o2@example.com", "role": "owner"}, nil)
+	admin.want(403, "POST", "/members", m{"email": "o2@example.com", "role": "viewer"}, nil)
+	var members []struct {
+		ID, Role string
+		Pending  bool
+	}
+	owner.want(200, "GET", "/members", nil, &members)
+	for _, x := range members {
+		if x.Pending {
+			admin.want(403, "DELETE", "/invites/"+x.ID, nil, nil)
+			owner.want(204, "DELETE", "/invites/"+x.ID, nil, nil)
+		}
+	}
+	var inv struct{ Token string }
+	admin.want(200, "POST", "/members", m{"email": "y@example.com", "role": "viewer"}, &inv)
+	for _, x := range members {
+		if x.Role == "admin" {
+			owner.want(204, "DELETE", "/members/"+x.ID, nil, nil)
+		}
+	}
+	token.want(401, "GET", "/tokens", nil, nil)
+	owner.browser().want(404, "GET", "/invites/"+inv.Token, nil, nil)
+}
+
+func TestParallelGuessesAreLimited(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	s.owner()
+	var wg sync.WaitGroup
+	var judged atomic.Int32
+	for range 40 {
+		wg.Go(func() {
+			if status, _ := s.browser().call("POST", "/login", m{"email": "owner@example.com", "password": "wrong"}, nil); status == 401 {
+				judged.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := judged.Load(); n != 10 {
+		t.Errorf("%d guesses were judged, want 10", n)
+	}
+}
+
+func TestResetPassword(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	c := s.owner()
+	password, err := identity.ResetPassword(t.Context(), s.app.health.DB, "OWNER@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.want(401, "GET", "/overview", nil, nil)
+	c.browser().want(204, "POST", "/login", m{"email": "owner@example.com", "password": password}, nil)
+	if _, err := identity.ResetPassword(t.Context(), s.app.health.DB, "no@example.com"); err == nil {
+		t.Error("an unknown account was reset")
+	}
+}
+
 func TestInviteIsSingleUse(t *testing.T) {
 	t.Parallel()
 	owner := start(t).owner()
@@ -285,7 +363,11 @@ func TestClusterSecretsStayPut(t *testing.T) {
 	if raw := c.want(200, "GET", "/sources", nil, nil); strings.Contains(raw, "hunter2") {
 		t.Fatalf("the API returned a credential: %s", raw)
 	}
-	c.want(400, "PUT", "/sources/"+made.ID, m{"name": "pg", "kind": "postgres", "config": m{"host": "evil.example", "port": "1", "database": "d", "username": "u", "sslmode": "disable"}}, nil)
+	for key, value := range map[string]string{"host": "evil.example", "sslmode": "prefer"} {
+		moved := m{"host": "127.0.0.1", "port": "1", "database": "d", "username": "u", "sslmode": "disable"}
+		moved[key] = value
+		c.want(400, "PUT", "/sources/"+made.ID, m{"name": "pg", "kind": "postgres", "config": moved}, nil)
+	}
 }
 
 func merge(a, b m) m {
@@ -473,7 +555,7 @@ func TestMCP(t *testing.T) {
 		return s, names
 	}
 	_, viewer := tools(c.token("viewer", true))
-	if !viewer["get_overview"] || viewer["run_sql"] || viewer["list_members"] {
+	if !viewer["get_overview"] || viewer["run_sql"] || viewer["list_audit_log"] {
 		t.Errorf("viewer sees %v", viewer)
 	}
 	if _, editor := tools(c.token("editor", false)); editor["run_sql"] {

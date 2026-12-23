@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -27,6 +28,7 @@ import (
 type App struct {
 	Handler  http.Handler
 	health   *health.Engine
+	alerts   *alerts.Service
 	clusters *clusters.Service
 }
 
@@ -34,9 +36,9 @@ type App struct {
 // of modules.
 func New(db *pgxpool.Pool, box *secret.Box, version string) *App {
 	auditLog := &audit.Service{DB: db}
-	ident := &identity.Service{DB: db}
+	ident := &identity.Service{DB: db, Audit: auditLog}
 	channels := &alerts.Service{DB: db, Box: box}
-	engine := &health.Engine{DB: db, Notify: channels.Notify}
+	engine := &health.Engine{DB: db, Notify: channels.Queue}
 	cs := &clusters.Service{DB: db, Box: box, Health: engine}
 	src := &sources.Service{DB: db, Box: box, Health: engine, Clusters: cs}
 
@@ -77,12 +79,15 @@ func New(db *pgxpool.Pool, box *secret.Box, version string) *App {
 	})
 	mux.Handle("/", web.Handler())
 
-	return &App{Handler: secure(mux), health: engine, clusters: cs}
+	return &App{Handler: secure(mux), health: engine, alerts: channels, clusters: cs}
 }
 
-// Run monitors until ctx ends, then closes connections.
+// Run monitors and sends alerts until ctx ends, then closes connections.
 func (a *App) Run(ctx context.Context) {
-	a.health.Run(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { a.health.Run(ctx) })
+	wg.Go(func() { a.alerts.Run(ctx) })
+	wg.Wait()
 	a.clusters.Close()
 }
 

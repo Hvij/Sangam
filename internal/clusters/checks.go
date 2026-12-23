@@ -28,7 +28,7 @@ func (s *Service) Subjects(ctx context.Context) ([]health.Subject, error) {
 
 // Check implements health.Provider.
 func (s *Service) Check(ctx context.Context, sub health.Subject) health.Report {
-	reach := health.Check{Key: "reachable", Title: "Server answers"}
+	reach := health.Check{Key: "reachable", Title: "Connection"}
 	c, err := s.Conn(ctx, sub.WorkspaceID, sub.ID)
 	var version string
 	if err == nil {

@@ -53,8 +53,8 @@ func (s *Service) tokenRoutes(r *httpx.Router) {
 			return nil, httpx.Errorf(http.StatusBadRequest, "Set the expiry between 1 and 3650 days, or 0 for never.")
 		}
 		p := httpx.Caller(r.Context())
-		if in.AllowSQL && !p.AllowSQL {
-			return nil, httpx.Errorf(http.StatusForbidden, "This token cannot run SQL, so it cannot create one that does.")
+		if err := person(p); err != nil {
+			return nil, err
 		}
 		var expires *time.Time
 		if in.Days > 0 {
@@ -63,13 +63,16 @@ func (s *Service) tokenRoutes(r *httpx.Router) {
 		}
 		token, hash := secret.Token(tokenPrefix)
 		_, err = s.DB.Exec(r.Context(), `
-			insert into api_tokens (workspace_id, name, role, allow_sql, token_hash, hint, created_by, expires_at)
-			values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			p.WorkspaceID, name, in.Role, in.AllowSQL, hash, token[len(token)-4:], p.Name, expires)
+			insert into api_tokens (workspace_id, name, role, allow_sql, token_hash, hint, created_by, creator_id, expires_at)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			p.WorkspaceID, name, in.Role, in.AllowSQL, hash, token[len(token)-4:], p.Name, p.UserID, expires)
 		httpx.Target(r, name)
 		return map[string]string{"token": token}, err
 	})
 	r.Workspace("DELETE /tokens/{id}", httpx.Admin, "token.delete", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if err := person(httpx.Caller(r.Context())); err != nil {
+			return nil, err
+		}
 		var name string
 		err := s.DB.QueryRow(r.Context(), `delete from api_tokens where id = $1 and workspace_id = $2 returning name`,
 			r.PathValue("id"), httpx.Caller(r.Context()).WorkspaceID).Scan(&name)

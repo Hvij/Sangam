@@ -1,10 +1,14 @@
 // Command sangam runs the control plane.
+//
+//	sangam [flags]                         run the server
+//	sangam [flags] reset-password <email>  print a new password for an account
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Hvij/Sangam/internal/app"
+	"github.com/Hvij/Sangam/internal/identity"
 	"github.com/Hvij/Sangam/internal/platform/db"
 	"github.com/Hvij/Sangam/internal/platform/secret"
 )
@@ -46,6 +51,13 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
+	if flag.Arg(0) == "reset-password" {
+		password, err := identity.ResetPassword(ctx, pool, flag.Arg(1))
+		if err == nil {
+			fmt.Println("New password:", password)
+		}
+		return err
+	}
 
 	a := app.New(pool, box, version())
 	monitor := make(chan struct{})
@@ -74,7 +86,13 @@ func run(ctx context.Context) error {
 	return nil
 }
 
+// release is set by the container build, which has no git history to read.
+var release string
+
 func version() string {
+	if release != "" {
+		return release
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

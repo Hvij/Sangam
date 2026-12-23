@@ -29,7 +29,7 @@ type Check struct {
 	State  State  `json:"state"`
 	Detail string `json:"detail"`
 	Hint   string `json:"hint,omitempty"` // how to fix it, when not OK
-	Fatal  bool   `json:"-"`              // the subject is unusable: score 0
+	Fatal  bool   `json:"-"`              // nothing else could be judged; if also Crit, score 0
 }
 
 // Table is supporting data for people and agents, such as lag per topic.

@@ -22,10 +22,20 @@ const (
 	argonThreads = 1
 )
 
+// hashing bounds how many hashes run at once, so that a flood of sign-ins
+// cannot use up the memory.
+var hashing = make(chan struct{}, 8)
+
+func argonKey(password string, salt []byte, t, m uint32, p uint8, size uint32) []byte {
+	hashing <- struct{}{}
+	defer func() { <-hashing }()
+	return argon2.IDKey([]byte(password), salt, t, m, p, size)
+}
+
 func hashPassword(password string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, 32)
+	key := argonKey(password, salt, argonTime, argonMemory, argonThreads, 32)
 	enc := base64.RawStdEncoding.EncodeToString
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads, enc(salt), enc(key))
 }
@@ -45,7 +55,7 @@ func verifyPassword(password, encoded string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
+	got := argonKey(password, salt, t, m, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
@@ -76,15 +86,15 @@ const (
 	limitCount  = 10
 )
 
-func (l *limiter) blocked(key string) bool {
+// take counts an attempt before it is judged, so that parallel guesses cannot
+// all slip through at once. It returns an error once there were too many.
+// Call clear when the attempt succeeds.
+func (l *limiter) take(key string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.recent(key)) >= limitCount
-}
-
-func (l *limiter) failed(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	if len(l.recent(key)) >= limitCount {
+		return httpx.Errorf(http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes, then try again.")
+	}
 	if l.fail == nil {
 		l.fail = map[string][]time.Time{}
 	}
@@ -94,6 +104,13 @@ func (l *limiter) failed(key string) {
 		}
 	}
 	l.fail[key] = append(l.recent(key), time.Now())
+	return nil
+}
+
+func (l *limiter) clear(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.fail, key)
 }
 
 // recent drops expired failures and returns the rest. The caller holds mu.

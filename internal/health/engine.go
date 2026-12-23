@@ -41,13 +41,16 @@ type Issue struct {
 	OpenedAt    time.Time  `json:"opened_at"`
 	LastSeenAt  time.Time  `json:"last_seen_at"`
 	ResolvedAt  *time.Time `json:"resolved_at"`
+	// Told is the worst severity people were told about, empty if none.
+	Told State `json:"-"`
 }
 
 // Engine schedules checks and stores their results.
 type Engine struct {
 	DB *pgxpool.Pool
 	// Notify is told about each issue once it is confirmed and once it resolves.
-	Notify func(ctx context.Context, workspaceID string, i Issue)
+	// It runs in the transaction that records the change, so it must only write.
+	Notify func(ctx context.Context, tx pgx.Tx, workspaceID string, i Issue) error
 
 	providers map[string]Provider
 	busy      sync.Map // subject IDs being checked now
@@ -136,6 +139,9 @@ func (e *Engine) startDue(ctx context.Context, slots chan struct{}) error {
 		if err != nil {
 			return err
 		}
+		if err := e.forgetOrphans(ctx, p.Kind(), ids); err != nil {
+			return err
+		}
 		clear(due)
 		for _, id := range dueIDs {
 			due[id] = true
@@ -155,6 +161,17 @@ func (e *Engine) startDue(ctx context.Context, slots chan struct{}) error {
 					slog.Error("storing health", "kind", s.Kind, "subject", s.ID, "err", err)
 				}
 			}()
+		}
+	}
+	return nil
+}
+
+// forgetOrphans removes what a check stored after its subject was deleted.
+func (e *Engine) forgetOrphans(ctx context.Context, kind string, ids []string) error {
+	for table, at := range map[string]string{"health_latest": "at", "issues": "last_seen_at"} {
+		// Something newer may belong to a subject added since ids was read.
+		if _, err := e.DB.Exec(ctx, `delete from `+table+` where subject_kind = $1 and subject_id <> all($2::uuid[]) and `+at+` < now() - interval '1 minute'`, kind, ids); err != nil {
+			return fmt.Errorf("clearing %s: %w", table, err)
 		}
 	}
 	return nil
@@ -193,7 +210,7 @@ func (e *Engine) check(ctx context.Context, s Subject) (r Report) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("health check panicked", "kind", s.Kind, "subject", s.ID, "panic", p, "stack", string(debug.Stack()))
-			r = Report{Checks: []Check{{Key: "internal", Title: "Check failed to run", State: Skip, Detail: "Sangam hit an internal error. The server log has the details."}}}
+			r = Report{Checks: []Check{{Key: "internal", Title: "Check failed to run", State: Skip, Fatal: true, Detail: "Sangam hit an internal error. The server log has the details."}}}
 		}
 	}()
 	return e.providers[s.Kind].Check(ctx, s)
@@ -209,7 +226,6 @@ func (e *Engine) store(ctx context.Context, s Subject, h Health) error {
 	if err != nil {
 		return err
 	}
-	var changed []Issue
 	err = pgx.BeginFunc(ctx, e.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			insert into health_latest (subject_id, subject_kind, workspace_id, at, status, score, checks, tables)
@@ -240,60 +256,51 @@ func (e *Engine) store(ctx context.Context, s Subject, h Health) error {
 				on conflict (subject_id, check_key) where resolved_at is null do update
 				set severity = excluded.severity, title = excluded.title, detail = excluded.detail, hint = excluded.hint,
 					subject_name = excluded.subject_name, seen = issues.seen + 1, last_seen_at = now(),
-					-- Getting worse is news: tell people again.
-					notified_at = case when issues.severity = 'warn' and excluded.severity = 'crit' then null else issues.notified_at end`,
+					-- Getting worse is news, but only once: a check may flap.
+					notified_at = case when issues.notified_severity = 'warn' and excluded.severity = 'crit' then null else issues.notified_at end`,
 				s.WorkspaceID, s.ID, s.Kind, s.Name, c.Key, c.State, c.Title, c.Detail, c.Hint); err != nil {
 				return err
 			}
 		}
+		var changed []Issue
 		// An unreachable subject says nothing about its other checks.
 		if !fatal {
-			rows, err := tx.Query(ctx, `update issues set resolved_at = now() where subject_id = $1 and resolved_at is null and check_key <> all($2) returning notified_at is not null, `+issueColumns, s.ID, keep)
+			rows, err := tx.Query(ctx, `update issues set resolved_at = now() where subject_id = $1 and resolved_at is null and check_key <> all($2) returning `+issueColumns, s.ID, keep)
 			if err != nil {
 				return err
 			}
-			resolved, err := collectChanged(rows)
+			resolved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Issue])
 			if err != nil {
 				return err
 			}
-			changed = append(changed, resolved...)
+			for _, i := range resolved {
+				if i.Told != "" { // nobody needs to hear that a blip ended
+					changed = append(changed, i)
+				}
+			}
 		}
-		rows, err := tx.Query(ctx, `update issues set notified_at = now() where subject_id = $1 and resolved_at is null and notified_at is null and seen >= $2 returning true, `+issueColumns, s.ID, notifyAfter)
+		rows, err := tx.Query(ctx, `update issues set notified_at = now(), notified_severity = severity where subject_id = $1 and resolved_at is null and notified_at is null and seen >= $2 returning `+issueColumns, s.ID, notifyAfter)
 		if err != nil {
 			return err
 		}
-		opened, err := collectChanged(rows)
-		changed = append(changed, opened...)
-		return err
+		opened, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Issue])
+		if err != nil {
+			return err
+		}
+		for _, i := range append(changed, opened...) {
+			if err := e.Notify(ctx, tx, s.WorkspaceID, i); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("storing health: %w", err)
 	}
-	if e.Notify != nil {
-		for _, i := range changed {
-			e.Notify(ctx, s.WorkspaceID, i)
-		}
-	}
 	return nil
 }
 
-const issueColumns = `id::text, subject_id::text, subject_kind, subject_name, check_key, severity, title, detail, hint, opened_at, last_seen_at, resolved_at`
-
-// collectChanged keeps the rows whose leading column is true.
-func collectChanged(rows pgx.Rows) ([]Issue, error) {
-	type row struct {
-		Tell bool
-		Issue
-	}
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
-	var out []Issue
-	for _, r := range all {
-		if r.Tell {
-			out = append(out, r.Issue)
-		}
-	}
-	return out, err
-}
+const issueColumns = `id::text, subject_id::text, subject_kind, subject_name, check_key, severity, title, detail, hint, opened_at, last_seen_at, resolved_at, coalesce(notified_severity, '')`
 
 // Forget removes a deleted subject's health, history and issues.
 func (e *Engine) Forget(ctx context.Context, tx pgx.Tx, subjectIDs ...string) error {

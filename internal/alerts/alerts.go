@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,35 +45,80 @@ var client = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// Notify sends an issue to every matching channel, in the background.
-func (s *Service) Notify(ctx context.Context, workspaceID string, i health.Issue) {
-	ctx = context.WithoutCancel(ctx)
-	rows, err := s.DB.Query(ctx, `select id::text, kind, url from channels where workspace_id = $1 and enabled and (min_severity = 'warn' or $2 = 'crit')`, workspaceID, i.Severity)
+// maxAttempts spreads retries over about an hour: 30 seconds, then double.
+const maxAttempts = 8
+
+// Queue stores an alert for every matching channel, in the transaction that
+// changes the issue. Run delivers it.
+func (s *Service) Queue(ctx context.Context, tx pgx.Tx, workspaceID string, i health.Issue) error {
+	severity := i.Severity
+	if i.ResolvedAt != nil {
+		severity = i.Told // whoever heard about it hears that it is over
+	}
+	_, err := tx.Exec(ctx, `
+		insert into deliveries (channel_id, issue)
+		select id, $2 from channels where workspace_id = $1 and enabled and (min_severity = 'warn' or $3 = 'crit')`, workspaceID, i, severity)
 	if err != nil {
-		slog.Error("loading alert channels", "err", err)
-		return
+		return fmt.Errorf("queueing alert: %w", err)
 	}
-	type target struct {
-		ID, Kind string
-		URL      []byte
+	return nil
+}
+
+// Run delivers queued alerts until ctx ends. Several instances may run it: each
+// alert is leased to one of them.
+func (s *Service) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		if err := s.deliver(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("delivering alerts", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
 	}
-	targets, err := pgx.CollectRows(rows, pgx.RowToStructByPos[target])
+}
+
+func (s *Service) deliver(ctx context.Context) error {
+	type delivery struct {
+		ID, ChannelID, Kind string
+		URL                 []byte
+		Enabled             bool
+		Attempts            int
+		Issue               health.Issue
+	}
+	// next_at doubles as the lease: if this process dies, the alert is due again.
+	rows, err := s.DB.Query(ctx, `
+		update deliveries d set attempts = attempts + 1, next_at = now() + interval '30 seconds' * power(2, attempts)
+		from channels c where c.id = d.channel_id
+			and d.id in (select id from deliveries where next_at <= now() order by id limit 20 for update skip locked)
+		returning d.id::text, c.id::text, c.kind, c.url, c.enabled, d.attempts, d.issue`)
 	if err != nil {
-		slog.Error("loading alert channels", "err", err)
-		return
+		return err
 	}
-	for _, t := range targets {
-		go func() {
+	due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[delivery])
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	for _, d := range due {
+		wg.Go(func() {
 			var err error
-			for try := range 3 {
-				time.Sleep(time.Duration(try*try) * 5 * time.Second)
-				if err = s.send(ctx, t.Kind, t.URL, i); err == nil {
-					break
+			if d.Enabled {
+				err = s.send(ctx, d.Kind, d.URL, d.Issue)
+				if ctx.Err() != nil {
+					return // shutting down: another run sends it
+				}
+				s.record(ctx, d.ChannelID, err)
+			}
+			if err == nil || d.Attempts >= maxAttempts {
+				if _, err := s.DB.Exec(ctx, `delete from deliveries where id = $1`, d.ID); err != nil {
+					slog.Error("finishing alert delivery", "err", err)
 				}
 			}
-			s.record(ctx, t.ID, err)
-		}()
+		})
 	}
+	wg.Wait()
+	return nil
 }
 
 func (s *Service) record(ctx context.Context, id string, sendErr error) {

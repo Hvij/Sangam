@@ -1,0 +1,29 @@
+# Runs Sangam: `docker compose up -d --build`, then open http://localhost:8088.
+# There is nothing to configure here. Clusters, sources, people and alerts are
+# all set up in the UI.
+name: sangam
+
+services:
+  sangam:
+    build: .
+    command: ["-db", "postgres://sangam:sangam@postgres:5432/sangam"]
+    # Only this machine can reach it. Put a TLS proxy in front to share it, and
+    # finish the setup first: the first visitor becomes the owner.
+    ports: ["127.0.0.1:8088:8088"]
+    volumes: ["data:/data"]
+    # Lets Sangam reach a ClickHouse that runs on this machine.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: unless-stopped
+
+  # Reachable only from the network of this file, so the password is no secret.
+  postgres:
+    image: postgres:18-alpine
+    environment: { POSTGRES_USER: sangam, POSTGRES_PASSWORD: sangam, POSTGRES_DB: sangam }
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck: { test: pg_isready -U sangam -d sangam, interval: 2s, retries: 30 }
+    restart: unless-stopped
+
+volumes:
+  data:
+  postgres:

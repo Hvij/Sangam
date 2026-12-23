@@ -26,7 +26,7 @@ const (
 	Viewer Role = "viewer" // sees everything except secrets
 	Editor Role = "editor" // also runs SQL, kills queries, manages sources
 	Admin  Role = "admin"  // also manages clusters, members, tokens, alerts
-	Owner  Role = "owner"  // also manages owners and deletes the workspace
+	Owner  Role = "owner"  // also manages owners and creates workspaces
 )
 
 var rank = map[Role]int{Viewer: 1, Editor: 2, Admin: 3, Owner: 4}

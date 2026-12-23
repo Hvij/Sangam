@@ -30,6 +30,7 @@ const (
 // Service implements httpx.Authenticator and the account endpoints.
 type Service struct {
 	DB    *pgxpool.Pool
+	Audit httpx.Auditor // records joining, which happens outside a workspace route
 	login limiter
 }
 
@@ -79,6 +80,15 @@ func (s *Service) Authorize(ctx context.Context, p httpx.Principal, workspaceID 
 		return p, notFound
 	}
 	return p, err
+}
+
+// person refuses API tokens. A token that could invite people or create tokens
+// could give itself more than it was granted, and outlive its own deletion.
+func person(p httpx.Principal) error {
+	if p.UserID == "" {
+		return httpx.Errorf(http.StatusForbidden, "API tokens cannot manage people or tokens. Sign in to do this.")
+	}
+	return nil
 }
 
 func (s *Service) startSession(ctx context.Context, tx pgx.Tx, w http.ResponseWriter, r *http.Request, userID string) error {

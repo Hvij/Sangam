@@ -1,0 +1,41 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+        working-directory: web
+      - run: make dev-up
+      - run: make check
+      - if: failure()
+        run: docker compose -f dev/compose.yaml logs --tail 100
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and start the image
+        run: |
+          docker compose up -d --build
+          curl --retry 20 --retry-all-errors --retry-delay 1 -fsS localhost:8088/healthz
+          curl -fsS localhost:8088/ | grep -q '<div id="root">'
+      - if: failure()
+        run: docker compose logs --tail 100

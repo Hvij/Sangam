@@ -98,8 +98,9 @@ func (p PipelineProvider) Subjects(ctx context.Context) ([]health.Subject, error
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[health.Subject])
 }
 
+// skipped is Fatal so that open issues stay open: nothing says they are solved.
 func skipped(err error) health.Report {
-	return health.Report{Checks: []health.Check{{Key: "consuming", Title: "Consuming", State: health.Skip, Detail: "Not checked: " + err.Error()}}}
+	return health.Report{Checks: []health.Check{{Key: "consuming", Title: "Consuming", State: health.Skip, Fatal: true, Detail: "Not checked: " + err.Error()}}}
 }
 
 // Check implements health.Provider. When the cluster is down it reports unknown,
@@ -161,11 +162,11 @@ func checkKafkaTable(ctx context.Context, c *clusters.Conn, database, name strin
 			last_commit_time as last_commit
 		from `+c.Sys("kafka_consumers")+` where database = ? and table = ? order by host`, database, name)
 	if err != nil {
-		r.Checks = append(r.Checks, health.Check{Key: "consuming", Title: "Consuming", State: health.Skip, Detail: "Not checked: " + err.Error()})
+		r.Checks = append(r.Checks, skipped(err).Checks...)
 		return
 	}
 	poll := health.Check{Key: "consuming", Title: "Consuming", State: health.OK}
-	fail := health.Check{Key: "errors", Title: "Messages parse", State: health.OK, Detail: "No errors in the last 15 minutes"}
+	fail := health.Check{Key: "errors", Title: "Message errors", State: health.OK, Detail: "No errors in the last 15 minutes"}
 	const never = int64(100_000_000)
 	pollAge, commitAge, errorAge := never*10, never*10, never*10
 	var messages, partitions uint64
@@ -218,7 +219,7 @@ func checkQueueTable(ctx context.Context, c *clusters.Conn, log, database, name 
 		Last      time.Time `ch:"last"`
 		Example   string    `ch:"example"`
 	}
-	k := health.Check{Key: "files", Title: "Files load", State: health.OK}
+	k := health.Check{Key: "files", Title: "File loads", State: health.OK}
 	// A file may fail and load on a later try, so judge its latest outcome.
 	rows, err := clusters.Select[files](ctx, c, `
 		select countIf(status = 'Processed') as processed, countIf(status = 'Failed') as failed, sum(n) as rows, maxIf(at, status = 'Processed') as last,

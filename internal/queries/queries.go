@@ -35,11 +35,19 @@ type Running struct {
 	Query    string  `ch:"query" json:"query"`
 }
 
+// people hides Sangam's own monitoring, which nobody here can tune or stop. SQL
+// that a person or agent ran through Sangam stays: Run marks it.
+const (
+	sqlComment = "sangam-sql"
+	people     = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or log_comment = '` + sqlComment + `') `
+	peopleNow  = ` and (not startsWith(concat(client_name, http_user_agent), 'sangam/') or Settings['log_comment'] = '` + sqlComment + `') `
+)
+
 // Running lists queries in progress, longest first.
 func (s *Service) Running(ctx context.Context, c *clusters.Conn) ([]Running, error) {
 	return clusters.Select[Running](ctx, c, `
 		select query_id, hostName() as host, user, elapsed, read_rows, total_rows_approx as total, memory_usage as memory, substring(query, 1, 4000) as query
-		from `+c.Sys("processes")+` where is_initial_query and query_id != queryID() order by elapsed desc limit 200`)
+		from `+c.Sys("processes")+` where is_initial_query and query_id != queryID()`+peopleNow+`order by elapsed desc limit 200`)
 }
 
 // Pattern is every run of queries that differ only in their literals.
@@ -84,7 +92,7 @@ func (s *Service) Patterns(ctx context.Context, c *clusters.Conn, hours int, sor
 			max(event_time) as last_seen, substring(argMaxIf(exception, event_time, exception != ''), 1, 1000) as last_error
 		from `+c.Sys("query_log")+` as l
 		where event_date >= toDate(now() - toIntervalHour(?)) and event_time > now() - toIntervalHour(?)
-			and type != 'QueryStart' and is_initial_query
+			and type != 'QueryStart' and is_initial_query`+people+`
 		group by normalized_query_hash `+having+` order by `+order+` desc limit 100`, hours, hours)
 }
 
@@ -155,6 +163,7 @@ func (s *Service) Run(ctx context.Context, c *clusters.Conn, sql string) (*Resul
 	defer cancel()
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
 		"readonly":             1,
+		"log_comment":          sqlComment,
 		"max_execution_time":   int(sqlTimeout.Seconds()),
 		"max_result_rows":      sqlMaxRows + 1,
 		"result_overflow_mode": "break",

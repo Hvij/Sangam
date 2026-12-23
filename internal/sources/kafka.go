@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -25,7 +26,7 @@ var kafkaType = Type{
 	Fields: []Field{
 		{Key: "brokers", Label: "Brokers", Type: "text", Required: true, Address: true, Placeholder: "broker-1:9092, broker-2:9092"},
 		{Key: "security", Label: "Security", Type: "select", Options: []string{"PLAINTEXT", "SSL", "SASL_PLAINTEXT", "SASL_SSL"}, Default: "PLAINTEXT", Address: true},
-		{Key: "mechanism", Label: "SASL mechanism", Type: "select", Options: []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"}, Default: "PLAIN", Help: "Used only with SASL."},
+		{Key: "mechanism", Label: "SASL mechanism", Type: "select", Options: []string{"PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512"}, Default: "PLAIN", Address: true, Help: "Used only with SASL."},
 		{Key: "username", Label: "Username", Type: "text"},
 		{Key: "password", Label: "Password", Type: "text", Secret: true},
 		{Key: "topics", Label: "Topics", Type: "text", Placeholder: "orders, payments", Help: "Leave empty to watch every topic."},
@@ -91,12 +92,12 @@ func checkKafka(ctx context.Context, cfg map[string]string) health.Report {
 		return unreachable(err, reachHint)
 	}
 	r := health.Report{Checks: []health.Check{{
-		Key: "reachable", Title: "Brokers answer", State: health.OK,
+		Key: "reachable", Title: "Connection", State: health.OK,
 		Detail: fmt.Sprintf("Answered in %d ms", time.Since(start).Milliseconds()),
 	}}}
 
 	wanted := list(cfg["topics"])
-	missing := health.Check{Key: "topics", Title: "Topics exist", State: health.OK, Detail: fmt.Sprintf("%d topics", len(topics))}
+	missing := health.Check{Key: "topics", Title: "Topics", State: health.OK, Detail: fmt.Sprintf("%d topics", len(topics))}
 	if len(wanted) > 0 {
 		var gone []string
 		for _, t := range wanted {
@@ -117,8 +118,13 @@ func checkKafka(ctx context.Context, cfg map[string]string) health.Report {
 	ends, err := adm.ListEndOffsets(ctx, names...)
 	starts, err2 := adm.ListStartOffsets(ctx, names...)
 	newest, err3 := adm.ListMaxTimestampOffsets(ctx, names...)
-	if err == nil && err2 == nil {
-		table, fresh := topicTable(topics, starts, ends, newest, err3 == nil, number(cfg["max_silence"], 0))
+	silence := number(cfg["max_silence"], 0)
+	if err := cmp.Or(err, err2); err != nil {
+		if silence > 0 {
+			r.Checks = append(r.Checks, health.Check{Key: "freshness", Title: "Topic freshness", State: health.Skip, Detail: "Not checked: " + err.Error()})
+		}
+	} else {
+		table, fresh := topicTable(topics, starts, ends, newest, err3 == nil, silence)
 		r.Tables = append(r.Tables, table)
 		if fresh != nil {
 			r.Checks = append(r.Checks, *fresh)
@@ -189,7 +195,7 @@ func topicTable(topics kadm.TopicDetails, starts, ends, newest kadm.ListedOffset
 	if silence == 0 {
 		return t, nil
 	}
-	c := &health.Check{Key: "freshness", Title: "Topics receive data", State: health.OK, Detail: fmt.Sprintf("All within %d minutes", silence)}
+	c := &health.Check{Key: "freshness", Title: "Topic freshness", State: health.OK, Detail: fmt.Sprintf("All within %d minutes", silence)}
 	if !haveTimes {
 		c.State, c.Detail = health.Skip, "Not checked: this needs Kafka 3.0 or newer."
 	} else if len(quiet) > 0 {
@@ -201,13 +207,17 @@ func topicTable(topics kadm.TopicDetails, starts, ends, newest kadm.ListedOffset
 
 func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, wanted []string, limit int64) ([]health.Check, *health.Table) {
 	lag := health.Check{Key: "lag", Title: "Consumer lag", State: health.OK}
-	idle := health.Check{Key: "consumers", Title: "Consumers are running", State: health.OK, Detail: "Every group with a backlog has members"}
+	idle := health.Check{Key: "consumers", Title: "Running consumers", State: health.OK, Detail: "Every group with a backlog has members"}
+	unknown := func(err error) ([]health.Check, *health.Table) {
+		lag.State, lag.Detail = health.Skip, "Not checked: "+err.Error()
+		idle.State, idle.Detail = lag.State, lag.Detail
+		return []health.Check{lag, idle}, nil
+	}
 	groups := wanted
 	if len(groups) == 0 {
 		all, err := adm.ListGroups(ctx)
 		if err != nil {
-			lag.State, lag.Detail = health.Skip, "Not checked: "+err.Error()
-			return []health.Check{lag}, nil
+			return unknown(err)
 		}
 		groups = all.Groups()
 	}
@@ -219,8 +229,7 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 	groups = groups[:min(len(groups), most)]
 	lags, err := adm.Lag(ctx, groups...)
 	if err != nil {
-		lag.State, lag.Detail = health.Skip, "Not checked: "+err.Error()
-		return []health.Check{lag}, nil
+		return unknown(err)
 	}
 	type row struct {
 		group, state string
@@ -229,9 +238,10 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 		topics       []string
 	}
 	var rows []row
-	var stopped []string
+	var stopped, failed []string
 	for _, g := range lags.Sorted() {
-		if g.Error() != nil {
+		if err := g.Error(); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", g.Group, err))
 			continue
 		}
 		w := row{group: g.Group, state: g.State, members: len(g.Members)}
@@ -275,6 +285,15 @@ func lagCheck(ctx context.Context, adm *kadm.Client, topics kadm.TopicDetails, w
 	if len(stopped) > 0 {
 		idle.State, idle.Detail = health.Crit, strings.Join(stopped[:min(len(stopped), 5)], ", ")
 		idle.Hint = "Nothing is reading for this group. In ClickHouse, check that the Kafka table still has a materialized view attached. Delete the group if it is no longer used."
+	}
+	// Do not call a group fine, or its open issue solved, without having seen it.
+	if len(failed) > 0 {
+		text := "Not checked for " + strings.Join(failed[:min(len(failed), 5)], ", ")
+		for _, c := range []*health.Check{&lag, &idle} {
+			if c.State == health.OK {
+				c.State, c.Detail = health.Skip, text
+			}
+		}
 	}
 	return []health.Check{lag, idle}, t
 }

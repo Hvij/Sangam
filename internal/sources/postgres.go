@@ -45,7 +45,7 @@ func checkPostgres(ctx context.Context, cfg map[string]string) health.Report {
 		return unreachable(err, hint)
 	}
 	r := health.Report{Checks: []health.Check{{
-		Key: "reachable", Title: "Database answers", State: health.OK,
+		Key: "reachable", Title: "Connection", State: health.OK,
 		Detail: fmt.Sprintf("PostgreSQL %s, connected in %d ms", version, time.Since(start).Milliseconds()),
 	}}}
 
@@ -69,7 +69,9 @@ func checkPostgres(ctx context.Context, cfg map[string]string) health.Report {
 	var delay float64
 	if err := conn.QueryRow(ctx, `
 		select pg_is_in_recovery(), case when pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() then 0
-			else coalesce(extract(epoch from now() - pg_last_xact_replay_timestamp()), 0) end::float8`).Scan(&replica, &delay); err == nil && replica {
+			else coalesce(extract(epoch from now() - pg_last_xact_replay_timestamp()), 0) end::float8`).Scan(&replica, &delay); err != nil {
+		r.Checks = append(r.Checks, health.Check{Key: "replica_delay", Title: "Replica delay", State: health.Skip, Detail: "Not checked: " + err.Error()})
+	} else if replica {
 		c := health.Check{Key: "replica_delay", Title: "Replica delay", State: health.OK, Detail: fmt.Sprintf("%.0f seconds", delay)}
 		if delay >= 60 {
 			c.State = health.Warn

@@ -40,6 +40,7 @@ create table invites (
     role text not null check (role in ('owner', 'admin', 'editor', 'viewer')),
     token_hash bytea not null unique,
     invited_by text not null,
+    inviter_id uuid not null references users on delete cascade,
     created_at timestamptz not null default now(),
     expires_at timestamptz not null
 );
@@ -54,6 +55,7 @@ create table api_tokens (
     token_hash bytea not null unique,
     hint text not null,
     created_by text not null,
+    creator_id uuid not null references users on delete cascade,
     created_at timestamptz not null default now(),
     expires_at timestamptz,
     last_used_at timestamptz
@@ -149,6 +151,7 @@ create table issues (
     opened_at timestamptz not null default now(),
     last_seen_at timestamptz not null default now(),
     notified_at timestamptz,
+    notified_severity text, -- the worst severity people were told about
     resolved_at timestamptz
 );
 create unique index issues_open on issues (subject_id, check_key) where resolved_at is null;
@@ -167,3 +170,13 @@ create table channels (
     created_at timestamptz not null default now(),
     unique (workspace_id, name)
 );
+
+-- Alerts waiting to be sent. Written with the issue, so none is lost.
+create table deliveries (
+    id uuid primary key default uuidv7(),
+    channel_id uuid not null references channels on delete cascade,
+    issue jsonb not null,
+    attempts int not null default 0,
+    next_at timestamptz not null default now()
+);
+create index deliveries_next on deliveries (next_at);
