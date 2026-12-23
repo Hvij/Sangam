@@ -4,7 +4,7 @@
 
 Data engineers running 1-20 self-managed ClickHouse servers, and the AI agents acting for them.
 
-## v1 (building now)
+## v1
 
 - Workspaces and team members with fixed roles (owner, admin, editor, viewer) and invite links.
 - Cluster registry, added in the UI.
