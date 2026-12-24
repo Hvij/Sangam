@@ -6,7 +6,7 @@ Append only.
 
 ### 1. Rebuild from scratch as a control plane
 - Choice: Sangam observes and administers ClickHouse. It does not move data.
-- Reason: the previous scope was too wide and undirected. The old code is in git history before the rebuild branch.
+- Reason: the previous scope was too wide and undirected. `master` starts empty; the old code stays on the `main` and `phase-1` branches.
 - Rejected: continuing the old codebase.
 
 ### 2. One Go binary plus Postgres
