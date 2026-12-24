@@ -1,0 +1,133 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/anek-latin/standard.css';
+@import '@fontsource/anek-devanagari/devanagari-600.css';
+
+/* The palette is a river confluence: glacial teal meets silt. Teal is also the
+   colour of "healthy", so a workspace without problems looks calm. Amber and red
+   appear only for problems. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#e9efee, #0f1c1d);
+  --panel: light-dark(#fbfdfc, #162728);
+  --sunk: light-dark(#dfe8e6, #0b1617);
+  --line: light-dark(#cbd8d5, #28403f);
+  --ink: light-dark(#12302f, #e3eeec);
+  --soft: light-dark(#4c6664, #9db5b2);
+  --water: light-dark(#0b6e6a, #4fc0b8);
+  --on-water: light-dark(#ffffff, #0b1f1f);
+  --silt: light-dark(#a87631, #d2a566);
+  --warn: light-dark(#8a5a00, #f0b84a);
+  --crit: light-dark(#b3261e, #ff8a80);
+  --warn-wash: light-dark(#fbefd2, #382c12);
+  --crit-wash: light-dark(#fbe3e0, #40201e);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: 'Anek Latin Variable', 'Anek Devanagari', system-ui, sans-serif;
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-sunk: var(--sunk);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-water: var(--water);
+  --color-on-water: var(--on-water);
+  --color-silt: var(--silt);
+  --color-warn: var(--warn);
+  --color-crit: var(--crit);
+  --color-warn-wash: var(--warn-wash);
+  --color-crit-wash: var(--crit-wash);
+}
+
+@layer base {
+  body {
+    @apply bg-page font-sans text-[15px] leading-snug text-ink;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  button,
+  select,
+  [type='checkbox'],
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--water);
+    outline-offset: 2px;
+  }
+  code,
+  pre,
+  .code {
+    @apply font-mono text-[13px];
+  }
+  dialog {
+    @apply m-auto w-[min(36rem,calc(100vw-2rem))] rounded-lg border border-line bg-panel p-0 text-ink;
+    &::backdrop {
+      background: rgb(8 25 25 / 0.55);
+    }
+  }
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded border border-line bg-panel px-2.5 py-1.5 text-ink placeholder:text-soft/70 disabled:opacity-60;
+    &:user-invalid {
+      border-color: var(--crit);
+    }
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded border border-line bg-panel px-3 py-1.5 font-medium whitespace-nowrap hover:border-soft disabled:cursor-default disabled:opacity-55;
+  }
+  .btn-main {
+    @apply border-water bg-water text-on-water hover:border-water hover:brightness-110;
+  }
+  .btn-danger {
+    @apply text-crit hover:border-crit;
+  }
+  .link {
+    @apply text-water underline decoration-water/40 underline-offset-2 hover:decoration-water;
+  }
+  .grid-table {
+    @apply w-full text-left;
+    &.middle td {
+      @apply align-middle;
+    }
+    th {
+      @apply border-b border-line px-3 py-2 font-medium whitespace-nowrap text-soft;
+    }
+    td {
+      @apply border-b border-line/60 px-3 py-2 align-top;
+    }
+    tr:last-child td {
+      @apply border-b-0;
+    }
+    .num {
+      @apply text-right tabular-nums;
+    }
+  }
+}
+
+.uplot,
+.u-legend {
+  font-family: inherit !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stream-flow {
+    animation: flow 2.4s linear infinite;
+  }
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -28;
+    }
+  }
+}

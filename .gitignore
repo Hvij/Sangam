@@ -1,0 +1,15 @@
+/bin/
+/data/
+/.claude/*
+!/.claude/agents/
+node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.tsbuildinfo
+*.test
+coverage.out
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
