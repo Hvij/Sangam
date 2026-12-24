@@ -31,7 +31,14 @@ Data engineers running 1-20 self-managed ClickHouse servers, and the AI agents a
 
 ## GitHub issue triage
 
-These are recommendations. No issue has been closed on GitHub.
+Closed on 2026-12-24: every **drop** as not planned, and #2, #3, #13, #17, #22, #23, #24, #25 and #27 as covered. The other **keep** and **fold** issues stay open because part of what they ask for is missing:
+
+- #4: lag history, dependency graph and backfill.
+- #5, #7, #26: what is left serves pipeline creation and other dropped features.
+- #14: custom alert rules, mute, acknowledge and email.
+- #16: filters, and an append-only database grant.
+- #28: a page with the version and key fingerprint.
+- #31: throughput and lag over time.
 
 Usage and impact are estimates (judgment, not measured); n/a marks implementation work, not a feature. Verdicts: **keep** (in the product), **fold** (part of another feature), **later**, **drop**.
 
